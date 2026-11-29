@@ -482,7 +482,10 @@ async function checkedForViewer(
     ),
   ]);
   if (access?.unavailable === true) ids.checkFailed = true;
-  return withArtifacts.messages(access?.messages(messages) ?? messages);
+  // A placeholder for a source the check could not verify says so: the reader check words that answer as unconfirmed.
+  return withArtifacts.messages(
+    access?.messages(messages, { markUnverifiable: true }) ?? messages,
+  );
 }
 
 /** `cause` is read through a cast: the compiler's lib target predates it. */
