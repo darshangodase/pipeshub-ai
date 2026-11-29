@@ -565,6 +565,8 @@ export const ChatResponse = React.memo(function ChatResponse({
   const paused = isStreaming && interactionWaiting?.paused === true;
   const queuedSteers = useChatStore((s) => (rowSlotId ? s.slots[rowSlotId]?.queuedSteers : undefined));
   const isOwner = useChatStore((s) => (rowSlotId ? s.slots[rowSlotId]?.isOwner : undefined));
+  // Its run acts for whoever asked its question: they connect what it needs (the server lets nobody else).
+  const runIsViewers = ext.askedByViewer ?? isOwner !== false;
 
   // If another message was expanded (or expansion was cleared), reset to 'answer'.
   // We only react when our localTab is non-answer — avoids unnecessary effects.
@@ -896,7 +898,7 @@ export const ChatResponse = React.memo(function ChatResponse({
   );
   const waitingLine =
     waitingCount === 1 && openConnects.length === 1 && openConnects[0].connect
-      ? connectWaitingLine(t, openConnects[0].connect, isOwner !== false)
+      ? connectWaitingLine(t, openConnects[0].connect, runIsViewers)
       : undefined;
   const waitingAnchors = useMemo(
     () => new Set(interactions.flatMap((item) => (item.open && item.anchor !== null ? [item.anchor] : []))),
@@ -1108,7 +1110,7 @@ export const ChatResponse = React.memo(function ChatResponse({
             conversationChoice
             subAgent={item.group.items[0].childRunId !== undefined}
             paused={paused}
-            isOwner={isOwner !== false}
+            isOwner={runIsViewers}
           />
         )}
       </Box>
