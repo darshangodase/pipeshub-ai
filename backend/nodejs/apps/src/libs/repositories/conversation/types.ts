@@ -160,6 +160,7 @@ export interface MessageDto {
   limits?: IMessage['limits'];
   command?: IMessage['command'];
   earlierResults?: IMessage['earlierResults'];
+  sourcesRead?: IMessage['sourcesRead'];
   label?: IMessage['label'];
 }
 
