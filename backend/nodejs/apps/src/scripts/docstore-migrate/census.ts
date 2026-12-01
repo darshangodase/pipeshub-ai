@@ -4,6 +4,7 @@
  */
 import type { Doc } from './canonical';
 import type { CollectionMapping } from './mapping/types';
+import { extensionFields } from '../../libs/repositories/extension-fields';
 
 export interface PathStat {
   count: number;
@@ -97,6 +98,12 @@ export function knownPaths(m: CollectionMapping): Known {
   for (const d of m.dropped ?? []) prefixes.push(d.path);
   for (const h of m.held ?? []) prefixes.push(h.path);
   for (const p of m.censusKnown ?? []) exact.add(p);
+  // The fields a build's schema adds are kept whole in `ext`.
+  if (m.extension)
+    for (const name of Object.keys(extensionFields()[m.extension])) {
+      exact.add(name);
+      prefixes.push(name);
+    }
   return { exact, prefixes };
 }
 

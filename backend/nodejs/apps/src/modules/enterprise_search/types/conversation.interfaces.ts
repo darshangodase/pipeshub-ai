@@ -515,6 +515,7 @@ export interface IChatSession {
     metadata?: Map<string, any>;
     /** Who asked the failed run; absent on failures saved before it was recorded. */
     requestedBy?: Types.ObjectId;
+    _id?: Types.ObjectId;
   }>;
   metadata?: Map<string, any>;
 

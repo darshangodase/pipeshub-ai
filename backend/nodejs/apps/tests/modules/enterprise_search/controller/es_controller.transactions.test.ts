@@ -165,7 +165,7 @@ describe('es_controller on a replica set: a failed answer is saved, not rolled b
       expect(markStub.firstCall.args[1]).to.equal(CLASSIFIED)
       // The AI call and the failure write run after the user-message
       // transaction commits, so nothing can roll the failed state back.
-      expect(markStub.firstCall.args[2]).to.equal(null)
+      expect(markStub.firstCall.args[2], 'written outside any unit of work').to.equal(undefined)
       expect(state.aborted, 'transaction rolled back the failed state').to.be.false
       expect(state.committed).to.be.true
       expect(next.calledOnce).to.be.true

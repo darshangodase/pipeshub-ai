@@ -61,7 +61,8 @@ describeIfMongo('answer labels on a real MongoDB', function () {
   it('stores the label on the answer, bound to its version and text, and an ordinary read gets none of it', async () => {
     const session = await chat()
     const [inserted] = await appendMessages(session._id, orgId, [answer('Revenue grew 12%.')])
-    const returned = (inserted as unknown as mongoose.Document).toObject() as Row
+    // The repository hands back a plain row, as either store returns it.
+    const returned = inserted as unknown as Row
     expect(returned).to.not.have.any.keys('provenance', 'labelHistory')
 
     const plain = (await ChatSessionMessage.findOne({ _id: returned._id as mongoose.Types.ObjectId }).lean()) as unknown as Row
@@ -82,8 +83,8 @@ describeIfMongo('answer labels on a real MongoDB', function () {
     const session = await chat()
     const [first] = await appendMessages(session._id, orgId, [answer('One.')])
     const before = (await withLabel(first?._id)) as Row
-    const replaced = await updateMessageById(first?._id as mongoose.Types.ObjectId, orgId, answer('Two.'))
-    expect((replaced as unknown as mongoose.Document).toObject()).to.not.have.any.keys('provenance', 'labelHistory')
+    const replaced = await updateMessageById(String(first?._id), orgId, answer('Two.'))
+    expect(replaced as unknown as Row).to.not.have.any.keys('provenance', 'labelHistory')
 
     const after = (await withLabel(first?._id)) as Row
     expect(after.labelVer).to.not.equal(before.labelVer)
@@ -95,7 +96,7 @@ describeIfMongo('answer labels on a real MongoDB', function () {
     const session = await chat()
     const [row] = await appendMessages(session._id, orgId, [answer('Gone soon.')])
     const before = (await withLabel(row?._id)) as Row
-    expect(await retireMessagesById([row?._id as mongoose.Types.ObjectId], { sessionId: session._id, orgId })).to.equal(1)
+    expect(await retireMessagesById([String(row?._id)], { sessionId: session._id, orgId })).to.equal(1)
 
     const after = (await withLabel(row?._id)) as Row
     expect(after).to.not.have.property('provenance')

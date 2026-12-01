@@ -5,6 +5,7 @@ import { MongoExpiredSessionError } from 'mongodb'
 import { ChatSession } from '../../../../src/modules/enterprise_search/schema/chat.session.schema'
 import { ChatSessionMessage } from '../../../../src/modules/enterprise_search/schema/chat.session.message.schema'
 import Citation from '../../../../src/modules/enterprise_search/schema/citation.schema'
+import { ChatAnswerClosure } from '../../../../src/modules/enterprise_search/schema/chat.answer.closure.schema'
 import { Users } from '../../../../src/modules/user_management/schema/users.schema'
 import { Notifications } from '../../../../src/modules/notification/schema/notification.schema'
 import { ProjectService } from '../../../../src/modules/projects/services/project.service'
@@ -680,6 +681,8 @@ export class InMemoryChatStore {
   readonly writes: string[] = []
   /** Every inbox notification the controller created. */
   readonly notifications: Doc[] = []
+  /** `chatAnswerClosures`: what each labelled answer was built from, removed with its chat. */
+  readonly closures: Doc[] = []
 
   /**
    * Sharing writes an inbox notification and looks up the sharer's name. Call this in a test that
@@ -987,6 +990,24 @@ export class InMemoryChatStore {
     sinon.stub(Citation, 'updateMany').callsFake((() => {
       store.writes.push('citation.updateMany')
       return new FakeQuery(() => ({ modifiedCount: 0 }))
+    }) as never)
+    sinon.stub(ChatAnswerClosure, 'find').callsFake(((filter: Filter) =>
+      new FakeQuery(() => store.closures.filter((c) => matchesFilter(c, filter)))) as never)
+    sinon.stub(ChatAnswerClosure, 'bulkWrite').callsFake(((ops: Array<{ replaceOne?: { filter: Filter; replacement: Doc } }>) => {
+      for (const op of ops) {
+        if (!op.replaceOne) continue
+        const { filter, replacement } = op.replaceOne
+        const at = store.closures.findIndex((c) => matchesFilter(c, filter))
+        if (at >= 0) store.closures[at] = { ...replacement }
+        else store.closures.push({ ...replacement })
+      }
+      return Promise.resolve({ ok: 1 })
+    }) as never)
+    sinon.stub(ChatAnswerClosure, 'deleteMany').callsFake(((filter: Filter) => {
+      const kept = store.closures.filter((c) => !matchesFilter(c, filter))
+      const deletedCount = store.closures.length - kept.length
+      store.closures.splice(0, store.closures.length, ...kept)
+      return new FakeQuery(() => ({ acknowledged: true, deletedCount }))
     }) as never)
     sinon.stub(Users, 'find').callsFake((() => new FakeQuery(() => [])) as never)
     sinon.stub(ProjectService, 'getAccessibleProjectIds').resolves([])

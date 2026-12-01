@@ -65,6 +65,8 @@ export interface NotificationCursor {
 }
 
 export interface NotificationRepository {
+  /** The fields of a new row the store would refuse; none when it is valid. */
+  invalidPaths(row: NewNotification): string[];
   insert(row: NewNotification): Promise<NotificationRow>;
   /**
    * One row per input, in order. A row that names its own `_id` (a 24-hex id) is stored under that id, and is IDEMPOTENT: when a notification of the org already has that id,

@@ -13,12 +13,13 @@
 import 'reflect-metadata'
 import { expect } from 'chai'
 import mongoose from 'mongoose'
+import { MongoTx } from '../../../../src/libs/repositories/mongo'
 import { ChatSession } from '../../../../src/modules/enterprise_search/schema/chat.session.schema'
 import { ChatSessionMessage } from '../../../../src/modules/enterprise_search/schema/chat.session.message.schema'
 import { copyArtifactsForFork, copySessionUpToMessage } from '../../../../src/modules/enterprise_search/utils/fork-conversation'
 import type { ArtifactCopier, ArtifactRef } from '../../../../src/modules/enterprise_search/utils/fork-artifacts'
 import { appendPlainFollowUp, plainFollowUpContext } from '../../../../src/modules/enterprise_search/utils/follow-up-turn'
-import { MongoConversationHistory } from '../../../../src/modules/enterprise_search/services/conversation/persistence/message-history'
+import { ConversationHistory } from '../../../../src/modules/enterprise_search/services/conversation/persistence/message-history'
 import { unleasedGate } from '../../../../src/modules/enterprise_search/services/conversation/turn/turn-gate'
 import { saveCompleteConversation } from '../../../../src/modules/enterprise_search/utils/utils'
 import type { IAIResponse, IChatSessionDocument } from '../../../../src/modules/enterprise_search/types/conversation.interfaces'
@@ -77,7 +78,7 @@ describeIfMongo(`history after a fork on a real MongoDB (transactions: ${useTran
       title: 'Planning',
     })) as unknown as IChatSessionDocument
 
-  const feed = new MongoConversationHistory()
+  const feed = new ConversationHistory()
 
   /** One real turn: the question is stored and history built the way the controller does it, then the answer is stored. */
   const ask = async (chat: IChatSessionDocument, question: string, answer?: string) => {
@@ -98,7 +99,7 @@ describeIfMongo(`history after a fork on a real MongoDB (transactions: ${useTran
       turn.conversation,
       { answer: reply, citations: [], followUpQuestions: [] } as unknown as IAIResponse,
       String(orgId),
-      null,
+      undefined,
       undefined,
       turn.run,
     )
@@ -121,22 +122,22 @@ describeIfMongo(`history after a fork on a real MongoDB (transactions: ${useTran
     const source = (await ChatSession.findById(chat._id)) as IChatSessionDocument
     // Copied first, outside the transaction, the way the controller does it.
     const artifacts = copyArtifacts
-      ? await copyArtifactsForFork(source, point, new mongoose.Types.ObjectId(), copyArtifacts)
+      ? await copyArtifactsForFork(source, point, String(new mongoose.Types.ObjectId()), copyArtifacts)
       : undefined
-    const run = (mongoSession: mongoose.ClientSession | null) =>
+    const run = (tx: MongoTx) =>
       copySessionUpToMessage(
         source,
         point,
         String(owner),
         String(orgId),
         { sessionType: 'chat' },
-        mongoSession,
+        tx,
         artifacts,
       )
-    if (!useTransactions) return (await run(null)).conversation
+    if (!useTransactions) return (await run(new MongoTx())).conversation
     const session = await mongoose.startSession()
     try {
-      const result = await session.withTransaction(() => run(session))
+      const result = await session.withTransaction(() => run(new MongoTx(session)))
       return (result as Awaited<ReturnType<typeof run>>).conversation
     } finally {
       await session.endSession()

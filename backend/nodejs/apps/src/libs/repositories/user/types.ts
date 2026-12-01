@@ -149,6 +149,21 @@ export interface AdminLease {
   confirm(): Promise<boolean>;
 }
 
+/** A person as the people picker reads them. */
+export interface PersonRow {
+  _id: string;
+  fullName?: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
+  email?: string;
+  kind?: 'human' | 'service';
+  isDisabled?: boolean;
+}
+
+/** The fields a picker read names: display names only, display names and email, or the whole picker row. */
+export type PersonFields = 'names' | 'namesAndEmail' | 'directory';
+
 export interface UserRepository {
   // --- single account
   /** The live account in this organisation. */
@@ -229,6 +244,30 @@ export interface UserRepository {
   listLiveByIds(orgId: string, ids: string[]): Promise<UserDto[]>;
   /** Display names of live accounts among these ids (callers pass well-formed ids). */
   listNamesByIds(orgId: string, ids: string[]): Promise<MemberSummaryDto[]>;
+  /** The org's users of `ids` that are not deleted, with only the fields named. */
+  listPeopleByIds(
+    orgId: string,
+    ids: readonly string[],
+    fields: PersonFields,
+  ): Promise<PersonRow[]>;
+  /**
+   * The org's active human members (not deleted, disabled or service users) whose first, middle or last name, a word
+   * of the full name, or the email starts with every token; of one rank of the first token's match (0: a first name,
+   * 1: another name word, 2: any match); `exceptIds` left out; by full name, at most `limit`.
+   */
+  searchPeople(
+    orgId: string,
+    tokens: readonly string[],
+    rank: 0 | 1 | 2,
+    exceptIds: readonly string[],
+    limit: number,
+  ): Promise<PersonRow[]>;
+  /** The org's first active human members who have joined and have a name, by full name, `exceptIds` left out. */
+  listPeople(
+    orgId: string,
+    limit: number,
+    exceptIds: readonly string[],
+  ): Promise<PersonRow[]>;
   listAllLive(orgId: string): Promise<UserDto[]>;
   /** The ids of every account of the organisation, removed ones included. */
   listIdsInOrg(orgId: string): Promise<string[]>;

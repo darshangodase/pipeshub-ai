@@ -46,6 +46,7 @@ describe('notification.controller on the repository seam', () => {
   beforeEach(() => {
     repo = {
       insert: sinon.stub(),
+      invalidPaths: sinon.stub().returns([]),
       insertMany: sinon.stub(),
       insertNew: sinon.stub(),
       deleteByIds: sinon.stub(),

@@ -1,12 +1,9 @@
 import 'reflect-metadata'
 import { expect } from 'chai'
-import {
-  CHATS_NEED_MONGO,
-  defaultConversationEdition,
-} from '../../../../../src/modules/enterprise_search/services/conversation/conversation-edition'
+import { defaultConversationEdition } from '../../../../../src/modules/enterprise_search/services/conversation/conversation-edition'
 
-// Chats in this version read and write MongoDB themselves, so the default edition refuses to start on another
-// document store rather than start healthy with every chat waiting on a MongoDB that is not there.
+// Chats read and write through the repositories DOC_STORE selects, so the default edition starts on every document
+// store and binds nothing of its own.
 describe('the default conversation edition and the document store', () => {
   const saved = { store: process.env.DOC_STORE, mongoRepos: process.env.DOC_STORE_MONGO_REPOS }
   const bind = () => defaultConversationEdition.bind({} as never, {} as never, {} as never)
@@ -18,20 +15,7 @@ describe('the default conversation edition and the document store', () => {
     }
   })
 
-  for (const store of ['postgres', 'shadow', ' Postgres ']) {
-    it(`refuses to start with DOC_STORE=${JSON.stringify(store)}, saying what to set and where to read why`, () => {
-      process.env.DOC_STORE = store
-      expect(bind).to.throw(Error, CHATS_NEED_MONGO)
-    })
-  }
-
-  it('refuses PostgreSQL even with every repository kept on MongoDB: the chats do not read through them', () => {
-    process.env.DOC_STORE = 'postgres'
-    process.env.DOC_STORE_MONGO_REPOS = '*'
-    expect(bind).to.throw(Error, CHATS_NEED_MONGO)
-  })
-
-  for (const store of [undefined, 'mongo', '']) {
+  for (const store of [undefined, 'mongo', '', 'postgres', 'shadow', ' Postgres ']) {
     it(`starts with DOC_STORE=${JSON.stringify(store)}, and binds nothing`, () => {
       if (store === undefined) delete process.env.DOC_STORE
       else process.env.DOC_STORE = store
@@ -39,10 +23,9 @@ describe('the default conversation edition and the document store', () => {
     })
   }
 
-  it('says it in words an operator can act on', () => {
-    expect(CHATS_NEED_MONGO).to.equal(
-      'Chats need MongoDB storage in this version. Set DOC_STORE=mongo. ' +
-        'See "Document store on PostgreSQL" in deployment/docker-compose/postgres/README.md.',
-    )
+  it('starts on PostgreSQL with repositories kept on MongoDB too', () => {
+    process.env.DOC_STORE = 'postgres'
+    process.env.DOC_STORE_MONGO_REPOS = '*'
+    expect(bind()).to.equal(undefined)
   })
 })

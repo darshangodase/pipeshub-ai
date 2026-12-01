@@ -1,6 +1,11 @@
 import { RequestHandler, Router } from 'express';
 import { Container } from 'inversify';
-import { ClientSession, Types, UpdateQuery } from 'mongoose';
+import type {
+  ArchivedState,
+  SessionFields,
+  SessionPatch,
+} from '../../../../libs/repositories/conversation';
+import type { Tx } from '../../../../libs/repositories/uow';
 import { z, ZodRawShape } from 'zod';
 import { AuthenticatedUserRequest } from '../../../../libs/middlewares/types';
 import { Logger } from '../../../../libs/services/logger.service';
@@ -79,8 +84,8 @@ export interface ConversationViewExtension {
 
 /** What a conversation list adds to, or takes from, its rows. */
 export interface ConversationListExtension {
-  /** The `select` of list queries. */
-  select(ctx: ConversationRequestContext): string;
+  /** The fields list queries read. */
+  select(ctx: ConversationRequestContext): SessionFields;
   /** The caller's access per row id, for rows the policy describes. */
   accessViews(
     ctx: ConversationRequestContext,
@@ -96,24 +101,22 @@ export interface ConversationListExtension {
     ctx: ConversationRequestContext,
     row: T,
   ): T;
-  /** The state clause of an archive list. */
-  archivedStateFilter(ctx: ConversationRequestContext): Record<string, unknown>;
-  /** The clause archive lists that build their own owner filter add, if any. */
-  ownArchivedClause(
-    ctx: ConversationRequestContext,
-  ): Record<string, unknown> | undefined;
+  /** What an archive list reads as archived. */
+  archivedState(ctx: ConversationRequestContext): ArchivedState;
+  /** The archive state archive lists that build their own owner scope add, if any. */
+  ownArchived(ctx: ConversationRequestContext): ArchivedState | undefined;
 }
 
 export interface ArchiveDecision {
   archived: boolean;
-  /** The update to apply instead of the conversation-wide archive flag, when there is one. */
-  update?: UpdateQuery<IChatSession>;
+  /** The write to make instead of the conversation-wide archive flag, when there is one. */
+  patch?: SessionPatch;
 }
 
 /** Archive and unarchive of one conversation. */
 export interface ConversationArchiveExtension {
   /** Fields the archive routes load beyond the defaults. */
-  readonly projection: string | undefined;
+  readonly projection: SessionFields | undefined;
   /**
    * The stored fields an archive list or archive search row carries, by name: no other field of a chat reaches one.
    * Undefined keeps the default edition's rows: every field but those the schema never selects and the edition's own.
@@ -139,9 +142,7 @@ export interface ConversationPinExtension {
     pinned: boolean,
   ): Promise<boolean>;
   /** The conversations the caller pinned through `setOwn`; undefined when there are no such pins. */
-  ownIds(
-    ctx: ConversationRequestContext,
-  ): Promise<Types.ObjectId[] | undefined>;
+  ownIds(ctx: ConversationRequestContext): Promise<string[] | undefined>;
 }
 
 /** What a conversation detail adds to its messages. */
@@ -160,12 +161,14 @@ export interface ConversationDetailExtension {
   afterReaderCheck<M extends object>(before: readonly M[], shown: M[]): M[];
   /**
    * More conditions on the detail's rows, for its count and pages: rows the caller is given none of are left out of
-   * both, so its pages and totals are what the caller reads. Left out, none.
+   * both, so its pages and totals are what the caller reads. They are the edition's own (`RowRange.edition`), read only
+   * by the store compilers it registers (`registerEditionCompilers`), so they hold on every store. Left out or
+   * undefined, none.
    */
   rowFilter?(
     req: AuthenticatedUserRequest,
     sessionId: string,
-  ): Promise<Record<string, unknown>>;
+  ): Promise<unknown>;
 }
 
 /** How earlier turns are retold to the AI backend. */
@@ -199,11 +202,11 @@ export interface ConversationEventsExtension {
     sessionId: string;
     senderUserId: string;
   }): Promise<void>;
-  /** Inside the delete's transaction when there is one: a failure aborts it. */
+  /** Inside the delete's unit of work: a failure aborts it. */
   conversationDeleted(
     req: AuthenticatedUserRequest,
     grant: ConversationAccessGrant,
-    session?: ClientSession,
+    tx?: Tx,
   ): Promise<void>;
   /** After the fork commits; the caller does not wait on it. Fire and forget; never throws. */
   conversationForked(
@@ -226,10 +229,8 @@ export interface ProjectPlacementFields {
 
 /** Writes that change who may read a conversation or a project's conversations. */
 export interface ConversationAclExtension {
-  /** Update fields every such write carries. */
-  versionBump(): Record<string, unknown>;
-  /** The same change, on a document about to be saved. */
-  bumpDocument(doc: object): void;
+  /** What every such write also changes. */
+  versionBump(): SessionPatch;
   /** What a chat created at, or moved from `before` to, `after` also stores; the caller merges it into its write. */
   projectPlacement(
     before: ProjectPlacement,
@@ -381,11 +382,8 @@ const defaults = (): ConversationExtensions => ({
     accessViews: () => Promise.resolve(new Map()),
     rowDecorator: () => Promise.resolve((row) => row),
     redactRecipients: (_ctx, row) => row,
-    archivedStateFilter: () => ({
-      isArchived: true,
-      archivedBy: { $exists: true },
-    }),
-    ownArchivedClause: () => undefined,
+    archivedState: () => ({ kind: 'flag' }),
+    ownArchived: () => undefined,
   },
   archives: {
     projection: undefined,
@@ -399,7 +397,7 @@ const defaults = (): ConversationExtensions => ({
   details: {
     decorate: (_req, response) => Promise.resolve(response),
     afterReaderCheck: (_before, shown) => shown,
-    rowFilter: () => Promise.resolve({}),
+    rowFilter: () => Promise.resolve(undefined),
   },
   history: { toolResult: () => undefined },
   events: {
@@ -409,7 +407,6 @@ const defaults = (): ConversationExtensions => ({
   },
   acl: {
     versionBump: () => ({}),
-    bumpDocument: () => undefined,
     projectPlacement: () => ({ set: {}, unset: [] }),
   },
   content: new RecordPermissionChatContentAccess(),

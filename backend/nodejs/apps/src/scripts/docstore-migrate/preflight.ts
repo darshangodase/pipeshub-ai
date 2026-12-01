@@ -45,7 +45,7 @@ const SAMPLE = 50_000;
 function migratorRequirements(): ReturnType<typeof schemaRequirements> {
   const req = schemaRequirements();
   for (const [branch, epoch] of Object.entries({
-    platform_data: 8,
+    platform_data: 13,
   }))
     req[branch] = {
       requires: Math.max(req[branch]?.requires ?? 0, epoch),

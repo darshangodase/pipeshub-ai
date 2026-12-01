@@ -15,6 +15,7 @@ import {
   ownerHistoryTurns,
 } from '../../agent-harness/domain/session-audience';
 import type { AppConfig } from '../../tokens_manager/config/config';
+<<<<<<< oss
 import {
   messageActor,
   redactConversationFor,
@@ -24,6 +25,12 @@ import {
   type ViewerMessage,
 } from './viewer-redaction';
 import { asQueryFilter } from '../../../libs/utils/mongo-filter';
+||||||| ee-base
+import { redactConversationFor, viewerOf } from './viewer-redaction';
+import { asQueryFilter } from '../../../libs/utils/mongo-filter';
+=======
+import { redactConversationFor, viewerOf } from './viewer-redaction';
+>>>>>>> ee-change
 import {
   idOf as idOfValue,
   isWithheld,
@@ -41,15 +48,13 @@ import {
   IChatAttachmentRef,
   IChatSession,
   IChatSessionDocument,
-  IChatSessionMessage,
-  IChatSessionMessageDocument,
-  IFeedback,
   IMessage,
   IMessageCitation,
   IMessageDocument,
   IMessagePart,
 } from '../types/conversation.interfaces';
 import {
+<<<<<<< oss
   storedQuestion,
   type RunCommand,
 } from '../../agent-harness/domain/commands';
@@ -58,34 +63,41 @@ import {
   type CutShortReason,
 } from '../../agent-harness/contracts/generated/core/enums';
 import {
+||||||| ee-base
+=======
+  getConversationRepository,
+  type CitationDto,
+  type ConversationRepository,
+  type MessageDto,
+  type NewCitation,
+  type SessionListParams,
+  type SessionListState,
+  type SessionReadScope,
+  type SessionRef,
+  type SessionSearch,
+  type SessionSelection,
+>>>>>>> ee-change
   type NewSessionError,
+  type RowWhere,
   type RunStateChange,
   type SessionListQuery,
+  type ChatSessionDto,
 } from '../../../libs/repositories/conversation';
-import { isValidId, newObjectId } from '../../../libs/repositories/ids';
+import type { Tx } from '../../../libs/repositories/uow';
+import { idOf, isNativeId, isValidId } from '../../../libs/repositories/ids';
+import { toDriverId } from '../../../libs/repositories/mongo';
 import { IAIResponse } from '../types/conversation.interfaces';
-import { randomUUID } from 'crypto';
-import mongoose, { ClientSession, QueryFilter } from 'mongoose';
 import { AuthenticatedUserRequest } from '../../../libs/middlewares/types';
 import {
   BadRequestError,
-  ConflictError,
   InternalServerError,
-  NotFoundError,
 } from '../../../libs/errors/http.errors';
-import Citation, { ICitation } from '../schema/citation.schema';
 import {
   CONVERSATION_STATUS,
-  ONLY_AGENT,
   REASONING_EFFORT_VALUES,
 } from '../constants/constants';
 import { Logger } from '../../../libs/services/logger.service';
 import { Response } from 'express';
-import { ChatSession } from '../schema/chat.session.schema';
-import {
-  ChatSessionMessage,
-  NOT_REMOVED,
-} from '../schema/chat.session.message.schema';
 import { AccessView } from '../services/conversation/domain/types';
 import {
   conversationExtensions,
@@ -102,7 +114,7 @@ import {
   turnWrite,
 } from '../services/conversation/turn/turn-run';
 import type { TurnAnswerHooks } from '../services/conversation/turn/turn-extension';
-import { MongoUserDirectory } from '../../user_management/services/user-directory.service';
+import { UserDirectory } from '../../user_management/services/user-directory.service';
 import { safeParsePagination } from '../../../utils/safe-integer';
 import {
   sanitizeForResponse,
@@ -131,8 +143,6 @@ import { sanitizeUnavailableTools } from './unavailable-tools';
 import { adminRefusals, AIRequestRefusedError } from './ai-stream';
 import {
   answerLabelFrom,
-  archivedLabelHistory,
-  replacedLabelHistory,
   sealAnswerForStorage,
   withoutLabelFields,
 } from '../services/conversation/privacy/label';
@@ -147,6 +157,24 @@ import { parseSourcesRead } from '../../agent-harness/domain/sources-read';
 const logger = new Logger({
   service: 'enterprise-search',
 });
+
+/** A driver id for a typed session or message field, from whatever id the caller holds. */
+const driverIdOf = (
+  id: IdLike | undefined,
+): ReturnType<typeof toDriverId> | undefined =>
+  id === undefined ? undefined : toDriverId(String(id));
+
+/** A citation row as the store keeps it. */
+export type StoredCitation = CitationDto;
+
+/**
+ * A session as a plain object: a repository row as it is, or a document an edition loaded itself (`toObject()`),
+ * for a response built from either.
+ */
+export const sessionObject = (session: object): Record<string, unknown> =>
+  typeof (session as { toObject?: unknown }).toObject === 'function'
+    ? (session as { toObject(): Record<string, unknown> }).toObject()
+    : { ...(session as Record<string, unknown>) };
 
 /**
  * Type-safe `target[field] = value` for a `keyof IAIModel` loop variable.
@@ -271,15 +299,10 @@ export const validateAndEscapeSearch = (
  * project, and another member's turn in the caller's chat, match by title alone
  * (`listSearchClause`): any message there can be an answer hidden from the
  * caller, and a match on its text would tell whether it holds the words searched.
- * An unanchored `$regex` can't use an index, so this scans the messages of the
- * newest `limit` of those chats that `sessionFilter` also accepts, so matches
- * elsewhere can never crowd them out of the capped result.
+ * The store scans the messages of the newest `limit` of those chats that the
+ * `within` lists also hold, so matches elsewhere can never crowd them out of the
+ * capped result.
  */
-/** The rows an answer is stored as, which a reader may be shown or not. */
-const ANSWER_ROW_TYPES: Array<'bot_response' | 'error'> = [
-  'bot_response',
-  'error',
-];
 /** A search checks this many of the caller's newest matching answers. */
 const SEARCH_ANSWERS_CHECKED = 200;
 /** The search's reader check gives up after this; what it could not check does not match. */
@@ -290,85 +313,36 @@ export const findSessionIdsMatchingContent = async (
   escapedSearch: string,
   {
     ownerId,
-    sessionFilter,
+    within,
     limit = 10000,
   }: {
     ownerId: string;
-    sessionFilter?: QueryFilter<IChatSessionDocument>;
+    /** The lists the matching chats must also be in. */
+    within?: readonly SessionSelection[];
     limit?: number;
   },
-): Promise<mongoose.Types.ObjectId[]> => {
-  if (!mongoose.isValidObjectId(ownerId)) {
+): Promise<string[]> => {
+  const found = await getConversationRepository().contentMatchCandidates({
+    orgId,
+    ownerId,
+    escapedSearch,
+    ...(within !== undefined && { within }),
+    limit,
+    answersChecked: SEARCH_ANSWERS_CHECKED,
+  });
+  if (!found) {
     return [];
   }
-  const owner = new mongoose.Types.ObjectId(ownerId);
-  const ownChats: QueryFilter<IChatSessionDocument> = {
-    orgId: new mongoose.Types.ObjectId(orgId),
-    userId: owner,
-  };
-  const own = (
-    await ChatSession.find(
-      sessionFilter ? { $and: [sessionFilter, ownChats] } : ownChats,
-    )
-      .sort({ lastActivityAt: -1, _id: -1 })
-      .limit(limit)
-      .select('_id')
-      .lean()
-      .exec()
-  ).map((row) => row._id);
-  if (own.length === 0) {
-    return [];
-  }
-  const matching = {
-    orgId: new mongoose.Types.ObjectId(orgId),
-    sessionId: { $in: own },
-    // A row with no author is the owner's: only the owner added turns before authorship was stored.
-    authorUserId: { $in: [owner, null] },
-    requestedBy: { $in: [owner, null] },
-    messageType: { $ne: 'tool_call' },
-    content: { $regex: escapedSearch, $options: 'i' },
-    ...NOT_REMOVED,
-  };
-  // The caller's own words match as they are; their own answers only while they may still see them (below).
-  const rows = await ChatSessionMessage.aggregate<{
-    _id: mongoose.Types.ObjectId;
-  }>([
-    {
-      $match: {
-        ...matching,
-        messageType: { $nin: ['tool_call', ...ANSWER_ROW_TYPES] },
-      },
-    },
-    { $group: { _id: '$sessionId' } },
-    // One more than the cap, to tell whether the search was cut short.
-    { $limit: limit + 1 },
-  ]);
-  if (rows.length > limit) {
+  if (found.sessionIds.length > limit) {
     logger.warn(
       'Chat content search was cut short; older matches may be missing',
       { orgId, matched: limit },
     );
   }
-  const sessions = new Set(rows.slice(0, limit).map((r) => String(r._id)));
+  const sessions = new Set(found.sessionIds.slice(0, limit));
   // An answer can be hidden from its own asker (a source they lost, a label the check can't rely on): it matches
   // only when the reader check shows it to them. The newest matches are checked; past them, fewer hits, never more.
-  const answers = await ChatSessionMessage.find(
-    asQueryFilter<IChatSessionMessageDocument>({
-      ...matching,
-      messageType: { $in: ANSWER_ROW_TYPES },
-    }),
-  )
-    .sort({ _id: -1 })
-    .limit(SEARCH_ANSWERS_CHECKED)
-    .select('_id sessionId messageType requestedBy labelVer content parts')
-    .lean<
-      Array<{
-        _id: mongoose.Types.ObjectId;
-        sessionId: mongoose.Types.ObjectId;
-      }>
-    >()
-    .exec();
-  const unseen = answers.filter((a) => !sessions.has(String(a.sessionId)));
+  const unseen = found.answers.filter((a) => !sessions.has(a.sessionId));
   if (unseen.length > 0) {
     const verdicts = await visibleRows(
       { userId: ownerId, orgId, member: true },
@@ -377,15 +351,13 @@ export const findSessionIdsMatchingContent = async (
       { member: true, ownerId, timeoutMs: SEARCH_CHECK_TIMEOUT_MS },
     );
     for (const answer of unseen) {
-      const verdict = verdicts.get(String(answer._id))?.verdict;
+      const verdict = verdicts.get(answer._id)?.verdict;
       if (verdict === 'visible' || verdict === 'consented') {
-        sessions.add(String(answer.sessionId));
+        sessions.add(answer.sessionId);
       }
     }
   }
-  return [...sessions]
-    .slice(0, limit)
-    .map((id) => new mongoose.Types.ObjectId(id));
+  return [...sessions].slice(0, limit);
 };
 
 /** A durable run's failure as its error message stores it (LC2FIX): its run, and its code for the web app to word. */
@@ -437,73 +409,33 @@ export const buildAIFailureResponseMessage = (
 // Core chatSessions / chatSessionMessages helpers (Phase 1)
 // ---------------------------------------------------------------------------
 
-/**
- * Allocate a contiguous block of `n` sequence numbers for a session via an
- * atomic `$inc` on the session's `nextSeq` counter. Race-free by
- * construction (concurrent callers each get a disjoint block from the same
- * counter); the unique `{sessionId, seq}` index on chatSessionMessages is
- * the backstop. Returns the END of the allocated block — the block itself
- * is `[end - n + 1 .. end]`. `seq` is a sort key only: never derive a count,
- * an index, or a page offset from it, and never assume no gaps.
- *
- * The same update takes `n` change stamps from `rev`, one per row, ending at
- * `endRev`, and moves `lastActivityAt` forward, so an append writes the
- * session once.
- */
-const allocateRows = async (
-  sessionId: mongoose.Types.ObjectId | string,
-  n: number,
-  mongoSession?: ClientSession | null,
-): Promise<{ endSeq: number; endRev: number }> => {
-  const updated = await ChatSession.findOneAndUpdate(
-    { _id: sessionId },
-    { $inc: { nextSeq: n, rev: n }, $max: { lastActivityAt: Date.now() } },
-    {
-      returnDocument: 'after',
-      projection: { nextSeq: 1, rev: 1 }, // overrides the schema's `select: false` for this one read
-      session: mongoSession || undefined,
-    },
-  );
-  if (!updated) {
-    throw new NotFoundError(
-      'Chat session not found while allocating message sequence',
-    );
-  }
-  return { endSeq: updated.nextSeq as number, endRev: updated.rev as number };
-};
+const conversations = (): ConversationRepository => getConversationRepository();
 
-/** The end of the `seq` block `allocateRows` takes. */
-export const allocateSeq = async (
-  sessionId: mongoose.Types.ObjectId | string,
-  n: number,
-  mongoSession?: ClientSession | null,
-): Promise<number> => (await allocateRows(sessionId, n, mongoSession)).endSeq;
+/** An id as the repository takes it. */
+type IdLike = string | { toString(): string };
 
 /**
- * Takes `k` change stamps from the session's `rev` for rows changed in place
- * and returns the first; the block is `[first .. first + k - 1]`. Call it in
- * the same transaction as the row write, before it: then no reader can see the
- * new `rev` without the row.
+ * Allocates a contiguous block of `n` sequence numbers for a session and returns the END of it — the block itself is
+ * `[end - n + 1 .. end]`. `seq` is a sort key only: never derive a count, an index, or a page offset from it, and never
+ * assume no gaps. The same write takes `n` change stamps and moves `lastActivityAt` forward.
  */
-export const reserveChangeRevs = async (
-  sessionId: mongoose.Types.ObjectId | string,
+export const allocateSeq = (
+  sessionId: IdLike,
+  n: number,
+  tx?: Tx,
+): Promise<number> => conversations().allocateSeq(String(sessionId), n, tx);
+
+/**
+ * Takes `k` change stamps from the session's `rev` for rows changed in place and returns the first; the block is
+ * `[first .. first + k - 1]`. Call it in the same unit of work as the row write, before it: then no reader can see
+ * the new `rev` without the row.
+ */
+export const reserveChangeRevs = (
+  sessionId: IdLike,
   k: number,
-  mongoSession?: ClientSession | null,
-): Promise<number> => {
-  const updated = await ChatSession.findOneAndUpdate(
-    { _id: sessionId },
-    { $inc: { rev: k } },
-    {
-      returnDocument: 'after',
-      projection: { rev: 1 },
-      session: mongoSession ?? undefined,
-    },
-  );
-  if (!updated) {
-    throw new NotFoundError('Chat session not found');
-  }
-  return (updated.rev as number) - k + 1;
-};
+  tx?: Tx,
+): Promise<number> =>
+  conversations().reserveChangeRevs(String(sessionId), k, tx);
 
 const SANITIZE_MAX_DEPTH = 32;
 const SANITIZE_MAX_NODES = 50_000;
@@ -564,90 +496,30 @@ export const storedForm = (message: IMessage): IMessage => {
   });
 };
 
-/** A write that archives a label is made only while the row is still at the version that was read. */
-const sameLabelVersion = (row: {
-  labelVer?: unknown;
-}): QueryFilter<IChatSessionMessageDocument> =>
-  typeof row.labelVer === 'string'
-    ? { labelVer: row.labelVer }
-    : { labelVer: { $exists: false } };
-
-/** How often an archiving write reads the row again after another write moved its version; then it writes anyway. */
-const LABEL_WRITE_ATTEMPTS = 3;
-
-type StoredLabelRow = IChatSessionMessage & {
-  _id: mongoose.Types.ObjectId;
-  runId?: string;
-};
-
-/**
- * A document a write handed back, without its label: a copy, so the stored row keeps it. An insert returns the
- * documents it built, which hold every field it wrote, the label included.
- */
-const withoutStoredLabel = (
-  doc: IChatSessionMessageDocument,
-): IChatSessionMessageDocument =>
-  typeof (doc as Partial<IChatSessionMessageDocument>).toObject === 'function'
-    ? ChatSessionMessage.hydrate(
-        withoutLabelFields(doc.toObject() as Record<string, unknown>),
-      )
-    : withoutLabelFields(doc);
-
-/** The row with its label fields, which no ordinary read selects. */
-const readWithLabel = async (
-  filter: QueryFilter<IChatSessionMessageDocument>,
-  mongoSession?: ClientSession | null,
-): Promise<StoredLabelRow | null> =>
-  await ChatSessionMessage.findOne(
-    filter,
-    '+provenance +labelHistory +consentTo',
-    {
-      session: mongoSession || undefined,
-      lean: true,
-    },
-  );
-
 /**
  * Append one or more messages to a session's message collection. Allocates
- * their `seq` block first, then inserts — see the Phase 1 plan's "Ordering"
- * section for why (a crash between the two leaves nothing inconsistent: no
- * message row exists yet). Returns the inserted documents (not `.lean()`)
- * so callers can `.toObject()` them for `attachPopulatedCitations` fallback
- * without a second query.
+ * their `seq` block first, then inserts (a crash between the two leaves
+ * nothing inconsistent: no message row exists yet). Returns the inserted
+ * rows as stored, without their labels, for `attachPopulatedCitations`
+ * fallback without a second query.
  */
 export const appendMessages = async (
-  sessionId: mongoose.Types.ObjectId | string,
-  orgId: mongoose.Types.ObjectId | string,
+  sessionId: IdLike,
+  orgId: IdLike,
   messages: IMessage[],
-  mongoSession?: ClientSession | null,
-): Promise<IChatSessionMessageDocument[]> => {
+  tx?: Tx,
+): Promise<MessageDto[]> => {
   if (messages.length === 0) {
     return [];
   }
-  const { endSeq, endRev } = await allocateRows(
-    sessionId,
-    messages.length,
-    mongoSession,
-  );
-  const startSeq = endSeq - messages.length + 1;
-  const startRev = endRev - messages.length + 1;
-  const toInsert = messages.map((message, i) => ({
-    ...storedForm(message),
-    sessionId,
-    orgId,
-    seq: startSeq + i,
-    changeRev: startRev + i,
-  }));
-  const inserted = await ChatSessionMessage.insertMany(toInsert, {
-    ordered: true,
-    session: mongoSession || undefined,
-  });
-  await rememberAnswerClosures(
+  const { rows, stored } = await conversations().insertRows(
+    String(sessionId),
     String(orgId),
-    toInsert.map((row, i) => ({ ...row, _id: inserted[i]?._id })),
+    messages.map(storedForm),
+    tx,
   );
-  // An insert hands back the documents it built, label included: every caller gets them without it.
-  return inserted.map(withoutStoredLabel);
+  await rememberAnswerClosures(String(orgId), stored);
+  return rows;
 };
 
 /**
@@ -661,61 +533,25 @@ export const appendMessages = async (
  * replaces is archived whole into `labelHistory` in the same write.
  */
 export const updateMessageById = async (
-  messageId: mongoose.Types.ObjectId | string,
-  orgId: mongoose.Types.ObjectId | string,
+  messageId: IdLike,
+  orgId: IdLike,
   newContent: IMessage,
-  mongoSession?: ClientSession | null,
-): Promise<IChatSessionMessageDocument | null> => {
+  tx?: Tx,
+): Promise<MessageDto | null> => {
   // The history comes from the stored row, never from the new content.
   const { labelHistory: _carried, ...next } = storedForm(newContent);
-  for (let attempt = 1; ; attempt += 1) {
-    const existing = await readWithLabel(
-      { _id: messageId, orgId },
-      mongoSession,
-    );
-    if (!existing) {
-      return null;
-    }
-    const changeRev = await reserveChangeRevs(
-      existing.sessionId,
-      1,
-      mongoSession,
-    );
-    const labelHistory = replacedLabelHistory(existing);
-    const replaced = await ChatSessionMessage.findOneAndReplace(
-      {
-        _id: messageId,
-        orgId,
-        ...(attempt < LABEL_WRITE_ATTEMPTS && sameLabelVersion(existing)),
-      },
-      {
-        ...next,
-        ...(labelHistory && { labelHistory }),
-        sessionId: existing.sessionId,
-        orgId: existing.orgId,
-        seq: existing.seq,
-        changeRev,
-      },
-      {
-        returnDocument: 'after',
-        session: mongoSession || undefined,
-        runValidators: true,
-      },
-    );
-    if (replaced) {
-      await rememberAnswerClosures(String(orgId), [
-        {
-          ...next,
-          ...(labelHistory && { labelHistory }),
-          _id: existing._id,
-          sessionId: existing.sessionId,
-          orgId: existing.orgId,
-        },
-      ]);
-      return withoutStoredLabel(replaced);
-    }
-    if (attempt >= LABEL_WRITE_ATTEMPTS) return null;
+  const { rows, stored } = await conversations().replaceRow(
+    String(messageId),
+    String(orgId),
+    next,
+    tx,
+  );
+  const [replaced] = rows;
+  if (!replaced) {
+    return null;
   }
+  await rememberAnswerClosures(String(orgId), stored);
+  return replaced;
 };
 
 /**
@@ -726,29 +562,22 @@ export const updateMessageById = async (
  * from anywhere else matches nothing. The row gets a fresh change stamp, so a
  * reader that already holds it learns of the edit.
  */
-export const updateUserQueryContent = async (
-  messageId: mongoose.Types.ObjectId | string,
+export const updateUserQueryContent = (
+  messageId: IdLike,
   content: string,
-  sessionId: mongoose.Types.ObjectId | string,
-  orgId: mongoose.Types.ObjectId | string,
-  mongoSession?: ClientSession | null,
+  sessionId: IdLike,
+  orgId: IdLike,
+  tx?: Tx,
   attachments?: IChatAttachmentRef[],
-): Promise<IChatSessionMessageDocument | null> => {
-  const changeRev = await reserveChangeRevs(sessionId, 1, mongoSession);
-  return ChatSessionMessage.findOneAndUpdate(
-    {
-      _id: messageId,
-      orgId,
-      sessionId,
-      messageType: 'user_query',
-      ...NOT_REMOVED,
-    },
-    {
-      $set: { content, changeRev, ...(attachments ? { attachments } : {}) },
-    },
-    { returnDocument: 'after', session: mongoSession || undefined },
+): Promise<MessageDto | null> =>
+  conversations().rewriteQuestion(
+    String(messageId),
+    content,
+    String(sessionId),
+    String(orgId),
+    tx,
+    attachments,
   );
-};
 
 export const hasAskUserQuestionTool = (msg: IMessage | undefined): boolean =>
   Boolean(
@@ -797,141 +626,49 @@ export const staleAskUserQuestionToolCallIds = (
  * hold. False when no row matched; a removed row never does. `unset` names
  * fields the same write removes.
  */
-export const setMessageFields = async (
-  sessionId: mongoose.Types.ObjectId | string,
-  filter: QueryFilter<IChatSessionMessageDocument>,
+export const setMessageFields = (
+  sessionId: IdLike,
+  where: RowWhere,
   fields: Record<string, unknown>,
-  mongoSession?: ClientSession | null,
+  tx?: Tx,
   unset: readonly string[] = [],
-): Promise<boolean> => {
-  const changeRev = await reserveChangeRevs(sessionId, 1, mongoSession);
-  const result = await ChatSessionMessage.updateOne(
-    { ...filter, sessionId, ...NOT_REMOVED },
-    {
-      $set: { ...fields, changeRev },
-      ...(unset.length > 0 && {
-        $unset: Object.fromEntries(unset.map((field) => [field, 1])),
-      }),
-    },
-    { session: mongoSession ?? undefined, runValidators: true },
-  );
-  return result.matchedCount > 0;
-};
-
-/**
- * Removes one row: it stays as an emptied, stamped marker. An answer's label is archived with the time it was
- * retired, and the row gets a new version with no label.
- */
-const retireMessage = async (
-  _id: mongoose.Types.ObjectId,
-  scope: { sessionId: mongoose.Types.ObjectId; orgId: mongoose.Types.ObjectId },
-  emptied: Record<string, unknown>,
-  removedAt: Date,
-  mongoSession?: ClientSession | null,
-): Promise<boolean> => {
-  const target = { _id, orgId: scope.orgId };
-  for (let attempt = 1; ; attempt += 1) {
-    const stored = await readWithLabel(
-      { ...target, sessionId: scope.sessionId, ...NOT_REMOVED },
-      mongoSession,
-    );
-    if (!stored) return false;
-    const labelHistory = archivedLabelHistory(stored, removedAt);
-    if (!labelHistory) {
-      return setMessageFields(scope.sessionId, target, emptied, mongoSession);
-    }
-    const retired = await setMessageFields(
-      scope.sessionId,
-      {
-        ...target,
-        ...(attempt < LABEL_WRITE_ATTEMPTS && sameLabelVersion(stored)),
-      },
-      { ...emptied, labelVer: newObjectId(), labelHistory },
-      mongoSession,
-      ['provenance'],
-    );
-    if (retired || attempt >= LABEL_WRITE_ATTEMPTS) return retired;
-  }
-};
+): Promise<boolean> =>
+  conversations().setRowFields(String(sessionId), where, fields, tx, unset);
 
 /**
  * Removes rows of one session: each stays as an emptied, stamped marker, so a
  * reader that already holds it learns it is gone. Returns how many it removed.
  */
-export const retireMessagesById = async (
-  messageIds: mongoose.Types.ObjectId[],
-  scope: { sessionId: mongoose.Types.ObjectId; orgId: mongoose.Types.ObjectId },
-  mongoSession?: ClientSession | null,
-  removedBy?: mongoose.Types.ObjectId,
-): Promise<number> => {
-  const removedAt = new Date();
-  const emptied = {
-    removedAt,
-    ...(removedBy && { removedBy }),
-    content: '',
-    tools: [],
-    parts: [],
-    citations: [],
-  };
-  let retired = 0;
-  for (const _id of messageIds) {
-    if (await retireMessage(_id, scope, emptied, removedAt, mongoSession)) {
-      retired += 1;
-    }
-  }
-  return retired;
-};
+export const retireMessagesById = (
+  messageIds: readonly IdLike[],
+  scope: { sessionId: IdLike; orgId: IdLike },
+  tx?: Tx,
+  removedBy?: IdLike,
+): Promise<number> =>
+  conversations().retireRows(
+    messageIds.map(String),
+    { sessionId: String(scope.sessionId), orgId: String(scope.orgId) },
+    tx,
+    removedBy === undefined ? undefined : String(removedBy),
+  );
 
 /**
  * Records one user's feedback on a message, replacing any entry they gave
  * before, in one atomic update. Not change-stamped: a reader only ever sees
  * their own vote.
  */
-export const appendMessageFeedback = async (
-  messageId: mongoose.Types.ObjectId | string,
-  orgId: mongoose.Types.ObjectId | string,
+export const appendMessageFeedback = (
+  messageId: IdLike,
+  orgId: IdLike,
   feedbackEntry: unknown,
-  mongoSession?: ClientSession | null,
-): Promise<IChatSessionMessageDocument | null> => {
-  // An update pipeline skips schema casting and validation, so the entry gets them here.
-  const row = new ChatSessionMessage({ feedback: [feedbackEntry] });
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- a synchronous schema check, without middleware
-  const invalid = row.validateSync(['feedback']);
-  if (invalid) {
-    throw invalid;
-  }
-  const entry = (
-    row.feedback?.[0] as unknown as mongoose.Document
-  ).toObject() as IFeedback;
-  return ChatSessionMessage.findOneAndUpdate(
-    { _id: messageId, orgId },
-    [
-      {
-        $set: {
-          feedback: {
-            $concatArrays: [
-              {
-                $filter: {
-                  input: { $ifNull: ['$feedback', []] },
-                  cond: {
-                    $ne: ['$$this.feedbackProvider', entry.feedbackProvider],
-                  },
-                },
-              },
-              // Literal, so text that looks like `$field` is stored, never evaluated.
-              { $literal: [entry] },
-            ],
-          },
-        },
-      },
-    ],
-    {
-      returnDocument: 'after',
-      updatePipeline: true,
-      session: mongoSession ?? undefined,
-    },
+  tx?: Tx,
+): Promise<MessageDto | null> =>
+  conversations().putFeedback(
+    String(messageId),
+    String(orgId),
+    feedbackEntry,
+    tx,
   );
-};
 
 /** How far back regenerate looks for the conversation's last answer (question rows may follow it). */
 export const REGENERATE_TAIL_MESSAGES = 50;
@@ -943,19 +680,28 @@ export const REGENERATE_TAIL_MESSAGES = 50;
  * own `.limit(0)` means "no limit", the opposite of what a zero-message
  * page must return.
  */
-export const getMessages = async (
-  sessionId: mongoose.Types.ObjectId | string,
+export const getMessages = (
+  sessionId: IdLike,
   options: {
-    orgId: mongoose.Types.ObjectId | string;
+    orgId: IdLike;
     skip?: number;
     limit?: number;
     populateCitations?: boolean;
     sort?: 1 | -1;
+<<<<<<< oss
     /** A durable answer's label (P2.5a) is never read unless asked for by name: it names sources a reader may not see. */
     withLabels?: boolean;
     /** More conditions on the rows (`ConversationDetailExtension.rowFilter`). */
     filter?: Record<string, unknown>;
+||||||| ee-base
+    /** More conditions on the rows (`ConversationDetailExtension.rowFilter`). */
+    filter?: Record<string, unknown>;
+=======
+    /** An edition's conditions on the rows (`ConversationDetailExtension.rowFilter`); only its compilers read them. */
+    filter?: unknown;
+>>>>>>> ee-change
   },
+<<<<<<< oss
   // A driver session, or the unit-of-work handle the harness's stores pass.
   transaction?: ClientSession | Tx | null,
 ): Promise<any[]> => {
@@ -1002,6 +748,60 @@ export const getMessages = async (
   }
   return query.lean().exec();
 };
+||||||| ee-base
+  mongoSession?: ClientSession | null,
+): Promise<any[]> => {
+  const {
+    orgId,
+    skip = 0,
+    limit,
+    populateCitations = false,
+    sort = 1,
+    filter = {},
+  } = options;
+  if (limit !== undefined && limit <= 0) {
+    return [];
+  }
+  let query = ChatSessionMessage.find({
+    ...filter,
+    sessionId,
+    orgId,
+    ...NOT_REMOVED,
+  }).sort({ seq: sort });
+  if (skip) {
+    query = query.skip(skip);
+  }
+  if (limit !== undefined) {
+    query = query.limit(limit);
+  }
+  if (populateCitations) {
+    query = query.populate({
+      path: 'citations.citationId',
+      model: 'citation',
+      select: '-__v',
+    });
+  }
+  if (mongoSession) {
+    query = query.session(mongoSession);
+  }
+  return query.lean().exec();
+};
+=======
+  tx?: Tx,
+): Promise<any[]> =>
+  conversations().listLiveRows(
+    String(sessionId),
+    {
+      orgId: String(options.orgId),
+      skip: options.skip,
+      limit: options.limit,
+      withCitations: options.populateCitations,
+      sort: options.sort,
+      edition: options.filter,
+    },
+    tx,
+  );
+>>>>>>> ee-change
 
 /**
  * Reconstruct the legacy `{...session, messages: [...]}` response shape
@@ -1125,11 +925,7 @@ export const redactRunConversationFor = async (
  * response holds. A read leaves them out, but a session just created (a first send's) still holds every one.
  */
 const withoutUnselectedFields = (session: object): Record<string, unknown> => {
-  const unselected = new Set(
-    Object.values(ChatSession.schema.paths)
-      .filter((type) => (type.options as { select?: unknown }).select === false)
-      .map((type) => type.path),
-  );
+  const unselected = new Set(conversations().unselectedSessionFields());
   return Object.fromEntries(
     Object.entries(session).filter(([field]) => !unselected.has(field)),
   );
@@ -1249,12 +1045,44 @@ export const streamFrameOf = (req: { query?: unknown }): StreamFrame =>
 
 /** Every row of the conversation, oldest first: what a frame that is not `'turn'` carries. */
 const framedMessages = async (
+<<<<<<< oss
   sessionId: mongoose.Types.ObjectId | string,
   orgId: mongoose.Types.ObjectId | string,
+||||||| ee-base
+  sessionId: mongoose.Types.ObjectId | string,
+  orgId: mongoose.Types.ObjectId | string,
+  frame: StreamFrame | undefined,
+=======
+  sessionId: IdLike,
+  orgId: IdLike,
+  frame: StreamFrame | undefined,
+>>>>>>> ee-change
   populateCitations: boolean,
-  mongoSession?: ClientSession | null,
+  tx?: Tx,
 ): ReturnType<typeof getMessages> =>
+<<<<<<< oss
   getMessages(sessionId, { orgId, populateCitations }, mongoSession);
+||||||| ee-base
+  frame === 'newest'
+    ? (
+        await getMessages(
+          sessionId,
+          { orgId, populateCitations, sort: -1, limit: FULL_FRAME_MAX_ROWS },
+          mongoSession,
+        )
+      ).reverse()
+    : getMessages(sessionId, { orgId, populateCitations }, mongoSession);
+=======
+  frame === 'newest'
+    ? (
+        await getMessages(
+          sessionId,
+          { orgId, populateCitations, sort: -1, limit: FULL_FRAME_MAX_ROWS },
+          tx,
+        )
+      ).reverse()
+    : getMessages(sessionId, { orgId, populateCitations }, tx);
+>>>>>>> ee-change
 
 /**
  * Attach populated citation documents across ALL messages of a session.
@@ -1290,22 +1118,20 @@ const framedMessages = async (
 export const attachPopulatedCitations = async (
   session: any,
   fallbackMessages: any[],
-  fallbackCitations: ICitation[],
-  mongoSession?: ClientSession | null,
+  fallbackCitations: StoredCitation[],
+  tx?: Tx,
   viewerId?: string,
   frame?: StreamFrame,
 ): Promise<any> => {
   const sessionId = session?._id;
   let messages = fallbackMessages;
 
-  // Only attempt the populate round-trip when Mongoose is actually connected.
+  // Only attempt the populate round-trip when the store is actually connected.
   // In unit tests (and any environment without an active DB connection) the
-  // default Mongoose buffering would hang this call for ~10s before failing,
-  // which is both slow and unnecessary — the fallback branch handles those
-  // cases using the caller-supplied messages.
-  const isConnected =
-    (mongoose.connection as mongoose.Connection | undefined)?.readyState ===
-    mongoose.ConnectionStates.connected;
+  // store's buffering would hang this call for ~10s before failing, which is
+  // both slow and unnecessary — the fallback branch handles those cases using
+  // the caller-supplied messages.
+  const isConnected = conversations().isConnected();
 
   if (sessionId && isConnected && frame !== 'turn') {
     try {
@@ -1313,7 +1139,7 @@ export const attachPopulatedCitations = async (
         sessionId,
         (session as { orgId: string }).orgId,
         true,
-        mongoSession,
+        tx,
       );
     } catch (err: any) {
       logger.warn(
@@ -1337,15 +1163,14 @@ export const attachPopulatedCitations = async (
           // expose inherited properties that make a plain `'_id' in x`
           // check truthy on an ObjectId.
           const populated = citation.citationId as unknown as
-            | (ICitation & { _id?: mongoose.Types.ObjectId })
-            | mongoose.Types.ObjectId
+            | (StoredCitation & { _id?: { toString(): string } })
+            | { toString(): string }
             | string
             | undefined;
           const isPopulatedCitationDoc =
             !!populated &&
             typeof populated === 'object' &&
-            !(populated instanceof mongoose.Types.ObjectId) &&
-            (populated as any)._bsontype !== 'ObjectId' &&
+            !isNativeId(populated) &&
             '_id' in populated;
           if (isPopulatedCitationDoc) {
             const doc = populated;
@@ -1360,8 +1185,8 @@ export const attachPopulatedCitations = async (
             ...citation,
             citationData: citation.citationId
               ? fallbackCitations.find(
-                  (c: ICitation) =>
-                    c._id?.toString() === citation.citationId?.toString(),
+                  (c: StoredCitation) =>
+                    idOf(c._id) === idOf(citation.citationId),
                 )
               : undefined,
           };
@@ -1418,7 +1243,7 @@ export const recordClassifiedFailureOnSession = (
   }
   const code = completeData.errorCode || 'unknown_error';
   conversation.status = CONVERSATION_STATUS.FAILED;
-  conversation.failedRunBy = askerOfTurn(run, conversation);
+  conversation.failedRunBy = driverIdOf(askerOfTurn(run, conversation));
   if (!failsOnConversation(run, conversation)) return;
   conversation.failReason = completeData.answer;
   addErrorToConversation(
@@ -1483,8 +1308,14 @@ const cutShortBy = (
 
 export const buildAIResponseMessage = (
   aiResponse: AIServiceResponse<IAIResponse>,
+<<<<<<< oss
   // Saved citation documents, or the repository's (the harness's writers): each answer row names them by id as given.
   citations: ReadonlyArray<Pick<ICitation, '_id'> | { _id: string }> = [],
+||||||| ee-base
+  citations: ICitation[] = [],
+=======
+  citations: StoredCitation[] = [],
+>>>>>>> ee-change
   modelInfo?: IAIModel,
 ): IMessage => {
   const data = aiResponse?.data;
@@ -1515,7 +1346,13 @@ export const buildAIResponseMessage = (
     content: data.answer ?? '',
     contentFormat: 'MARKDOWN',
     citations: citations.map((citation) => ({
+<<<<<<< oss
       citationId: citation._id as ICitation['_id'],
+||||||| ee-base
+      citationId: citation._id,
+=======
+      citationId: toDriverId(citation._id),
+>>>>>>> ee-change
     })),
     confidence: data.confidence,
     ...(data.answerMatchType === 'Capability Card'
@@ -2181,7 +2018,7 @@ export const withoutSharedWith = <T extends { sharedWith?: unknown }>(
   return copy;
 };
 
-const userDirectory = new MongoUserDirectory();
+const userDirectory = new UserDirectory();
 
 export type SharedByInfo = {
   userId: string;
@@ -2220,7 +2057,7 @@ export const attachSharedBy = async <
         .map((conversation) => conversation.initiator?.toString())
         .filter((id): id is string => {
           if (!id) return false;
-          return mongoose.Types.ObjectId.isValid(id);
+          return isValidId(id);
         }),
     ),
   ];
@@ -2365,237 +2202,87 @@ export const buildSessionQuery = (
   return { ...base, ...parseSessionQueryParams(req, options) };
 };
 
-/**
- * AND-composes an optional `?projectId=<id>|unassigned` query filter onto an
- * existing chatSessions filter object, mutating it in place. Shared by
- * `buildFilter` so the list/detail endpoints support the same query
- * contract. A malformed (non-ObjectId, non-'unassigned') value is ignored
- * rather than thrown, since it only narrows a list — never called on a
- * `require`d id param.
- */
-export const applyProjectIdQueryFilter = (
-  filter: Record<string, unknown>,
+/** The `?projectId=`, `?startDate=`/`?endDate=` and `?shared=` parameters of a list, checked in that order. */
+export const listParamsOf = (
   req: AuthenticatedUserRequest,
-): void => {
+): SessionListParams => {
+  const out: {
+    projectFilter?: SessionListParams['projectFilter'];
+    startDate?: Date;
+    endDate?: Date;
+    isSharedFilter?: boolean;
+  } = {};
+  // A malformed projectId only narrows a list, so it is ignored rather than rejected.
   const projectIdRaw = req.query?.projectId;
-  if (typeof projectIdRaw !== 'string' || projectIdRaw.length === 0) {
-    return;
+  if (typeof projectIdRaw === 'string' && projectIdRaw.length > 0) {
+    if (projectIdRaw === PROJECT_ID_UNASSIGNED_QUERY_VALUE) {
+      out.projectFilter = { kind: 'unassigned' };
+    } else if (isValidId(projectIdRaw)) {
+      out.projectFilter = { kind: 'project', id: projectIdRaw };
+    }
   }
-  if (projectIdRaw === PROJECT_ID_UNASSIGNED_QUERY_VALUE) {
-    filter.projectId = { $exists: false };
-    return;
-  }
-  if (mongoose.Types.ObjectId.isValid(projectIdRaw)) {
-    filter.projectId = new mongoose.Types.ObjectId(projectIdRaw);
-  }
-};
-
-const dateRangeConstraint = (
-  req: AuthenticatedUserRequest,
-): QueryFilter<IChatSessionDocument> => {
-  if (!req.query.startDate && !req.query.endDate) {
-    return {};
-  }
-  const createdAt: { $gte?: Date; $lte?: Date } = {};
   if (req.query.startDate) {
     const startDate = new Date(req.query.startDate as string);
     if (isNaN(startDate.getTime())) {
       throw new BadRequestError('Invalid start date format');
     }
-    createdAt.$gte = startDate;
+    out.startDate = startDate;
   }
   if (req.query.endDate) {
     const endDate = new Date(req.query.endDate as string);
     if (isNaN(endDate.getTime())) {
       throw new BadRequestError('Invalid end date format');
     }
-    createdAt.$lte = endDate;
+    out.endDate = endDate;
   }
-  return { createdAt };
-};
-
-const sharedFlagConstraint = (
-  req: AuthenticatedUserRequest,
-): QueryFilter<IChatSessionDocument> => {
-  if (req.query.shared === undefined) {
-    return {};
+  if (req.query.shared !== undefined) {
+    const sharedValue = validateBooleanParam(
+      req.query.shared as string,
+      'shared parameter',
+    );
+    if (sharedValue !== undefined) {
+      out.isSharedFilter = sharedValue;
+    }
   }
-  const sharedValue = validateBooleanParam(
-    req.query.shared as string,
-    'shared parameter',
-  );
-  return sharedValue === undefined ? {} : { isShared: sharedValue };
-};
-
-export interface ListSearch {
-  escaped: string;
-  contentMatchIds?: mongoose.Types.ObjectId[];
-}
-
-export const listSearchClause = ({
-  escaped,
-  contentMatchIds,
-}: ListSearch): QueryFilter<IChatSessionDocument> => ({
-  $or: [
-    { title: { $regex: escaped, $options: 'i' } },
-    ...(contentMatchIds && contentMatchIds.length > 0
-      ? [{ _id: { $in: contentMatchIds } }]
-      : []),
-  ],
-});
-
-/** The request's `projectId`, date range and `shared` query params as one clause, apart from access, state and search. */
-export const listQueryConstraints = (
-  req: AuthenticatedUserRequest,
-): QueryFilter<IChatSessionDocument> => {
-  const constraints: QueryFilter<IChatSessionDocument> = {};
-  applyProjectIdQueryFilter(constraints, req);
-  return {
-    ...constraints,
-    ...dateRangeConstraint(req),
-    ...sharedFlagConstraint(req),
-  };
+  return out;
 };
 
 /**
- * Access, state and search stay separate `$and` members so none can overwrite another's `$or`.
- * An access `$or` (`{ $and: [{ ...scope, $or }, ...rest] }`) becomes the top-level `$or`, with every other
- * member repeated in each branch: Mongo then reads each branch in index order and merges them, where an
- * `$or` under an `$and` is read in full and sorted in memory.
- */
-export const composeListFilter = (
-  listFilter: QueryFilter<IChatSessionDocument>,
-  ...parts: Array<QueryFilter<IChatSessionDocument> | undefined>
-): QueryFilter<IChatSessionDocument> => {
-  const members = [
-    listFilter,
-    ...parts.filter(
-      (part): part is QueryFilter<IChatSessionDocument> =>
-        part !== undefined && Object.keys(part).length > 0,
-    ),
-  ];
-  const [access, ...rest] =
-    Object.keys(listFilter).length === 1 ? (listFilter.$and ?? []) : [];
-  if (!Array.isArray(access?.$or)) {
-    return { $and: members };
-  }
-  const { $or: branches, ...scope } = access;
-  const others = [...rest, ...members.slice(1)];
-  return {
-    $or: branches.map((branch) => ({ $and: [scope, branch, ...others] })),
-  };
-};
-
-/**
- * The access, state, query-param and search filters of one list request as a
- * single `$and`. A search resolves content matches within the sessions the
- * access and state filters accept, so the content cap never drops accessible
- * results.
+ * One list request's sessions: the guard's scope, the handler's state and the request's parameters, with its search.
+ * A search resolves content matches within the sessions the scope, state and parameters accept, so the content cap
+ * never drops accessible results.
  */
 export const buildListQuery = async (
   req: AuthenticatedUserRequest,
   o: {
     orgId: string;
-    listFilter: QueryFilter<IChatSessionDocument>;
-    stateFilter: QueryFilter<IChatSessionDocument>;
+    scope: SessionReadScope;
+    state: SessionListState;
     formatSpecifiers?: boolean;
   },
 ): Promise<{
-  filter: QueryFilter<IChatSessionDocument>;
-  queryConstraints: QueryFilter<IChatSessionDocument>;
+  selection: SessionSelection;
+  search?: SessionSearch;
+  params: SessionListParams;
 }> => {
-  const queryConstraints = listQueryConstraints(req);
-  let search: ListSearch | undefined;
-  if (req.query.search) {
-    const escaped = validateAndEscapeSearch(req.query.search, {
-      formatSpecifiers: o.formatSpecifiers,
-    });
-    search = {
-      escaped,
-      contentMatchIds: await findSessionIdsMatchingContent(o.orgId, escaped, {
-        ownerId: String(req.user?.userId ?? ''),
-        sessionFilter: composeListFilter(
-          o.listFilter,
-          o.stateFilter,
-          queryConstraints,
-        ),
-      }),
-    };
-  }
-  return {
-    filter: composeListFilter(
-      o.listFilter,
-      o.stateFilter,
-      queryConstraints,
-      search && listSearchClause(search),
-    ),
-    queryConstraints,
+  const params = listParamsOf(req);
+  const selection: SessionSelection = {
+    scope: o.scope,
+    state: o.state,
+    params,
   };
-};
-
-export const buildFilter = (
-  req: AuthenticatedUserRequest,
-  orgId: string,
-  userId: string,
-  id?: string, // conversationId or searchId
-  owned: boolean = true,
-  shared: boolean = true,
-  contentMatchIds?: mongoose.Types.ObjectId[],
-  accessibleProjectIds?: mongoose.Types.ObjectId[],
-): Record<string, unknown> => {
-  if (!owned && !shared) {
-    throw new BadRequestError('Either owned or shared must be true');
+  if (!req.query.search) {
+    return { selection, params };
   }
-  const filter: Record<string, unknown> = {
-    orgId: new mongoose.Types.ObjectId(orgId),
-    isDeleted: false,
-    isArchived: false,
-    $or: [
-      ...(owned ? [{ userId: new mongoose.Types.ObjectId(userId) }] : []),
-      ...(shared
-        ? [
-            {
-              $and: [
-                { isShared: true },
-                {
-                  'sharedWith.userId': new mongoose.Types.ObjectId(userId),
-                },
-              ],
-            },
-          ]
-        : []),
-      // Third access branch: a chat explicitly shared to its project
-      // ('projectVisibility: project') is visible to every member with at
-      // least viewer access to that project — see ProjectService.
-      ...(shared && accessibleProjectIds && accessibleProjectIds.length > 0
-        ? [
-            {
-              projectId: { $in: accessibleProjectIds },
-              projectVisibility: 'project',
-            },
-          ]
-        : []),
-    ],
-  };
-
-  if (id) {
-    filter._id = new mongoose.Types.ObjectId(id);
-  }
-
-  applyProjectIdQueryFilter(filter, req);
-
-  if (req.query.search) {
-    filter.$and = [
-      listSearchClause({
-        escaped: validateAndEscapeSearch(req.query.search),
-        contentMatchIds,
-      }),
-    ];
-  }
-
-  Object.assign(filter, dateRangeConstraint(req), sharedFlagConstraint(req));
-
-  return filter;
+  const escaped = validateAndEscapeSearch(req.query.search, {
+    formatSpecifiers: o.formatSpecifiers,
+  });
+  const contentMatchIds = await findSessionIdsMatchingContent(
+    o.orgId,
+    escaped,
+    { ownerId: String(req.user?.userId ?? ''), within: [selection] },
+  );
+  return { selection, search: { escaped, contentMatchIds }, params };
 };
 
 export const buildPaginationMetadata = (
@@ -3013,8 +2700,7 @@ const failsOnConversation = (
 const askerOfTurn = (
   run: TurnRun | undefined,
   conversation: IChatSessionDocument,
-): mongoose.Types.ObjectId | undefined =>
-  run?.requestedBy ?? conversation.userId;
+): IdLike | undefined => run?.requestedBy ?? conversation.userId;
 
 /**
  * A regeneration that edits the chat's first question moves the title with it, in memory, and whatever saves the chat's
@@ -3031,7 +2717,7 @@ export interface SessionPatch {
   status?: string;
   failReason?: string;
   /** With a `Failed` status: who asked the run that failed. */
-  failedRunBy?: mongoose.Types.ObjectId;
+  failedRunBy?: IdLike;
   /** Clears a failure left by an earlier turn. */
   clearFailReason?: boolean;
   lastActivityAt: number;
@@ -3040,58 +2726,56 @@ export interface SessionPatch {
   error?: ConversationError;
 }
 
+<<<<<<< oss
 /** How many `conversationErrors` a session keeps, newest last. */
 export const MAX_CONVERSATION_ERRORS = 50;
 
+||||||| ee-base
+/** How many `conversationErrors` a session keeps, newest last. */
+const MAX_CONVERSATION_ERRORS = 50;
+
+=======
+>>>>>>> ee-change
 /**
  * The terminal write of a turn: only the fields the turn changed, conditional on the session still
  * being live and, with a lease, on this run still holding it. A stale in-memory document never
  * overwrites a newer one. False when nothing matched.
  */
-export const patchTurnSession = async (
+export const patchTurnSession = (
   conversation: IChatSessionDocument,
   patch: SessionPatch,
   run?: TurnRun,
-  dbSession?: ClientSession | null,
+  tx?: Tx,
 ): Promise<boolean> => {
-  const $set: Record<string, unknown> = {
-    ...editedTitleOf(conversation),
-    lastActivityAt: patch.lastActivityAt,
-  };
-  if (patch.status !== undefined) $set.status = patch.status;
-  if (patch.failReason !== undefined) $set.failReason = patch.failReason;
-  if (patch.failedRunBy !== undefined) $set.failedRunBy = patch.failedRunBy;
+  const modelInfo: Record<string, unknown> = {};
   for (const field of MODEL_INFO_FIELDS) {
     const value = patch.modelInfo?.[field];
     if (isPresent(value)) {
-      $set[`modelInfo.${field}`] = value;
+      modelInfo[field] = value;
     }
   }
-  const result = await ChatSession.updateOne(
+  const edited = editedTitleOf(conversation);
+  return conversations().patchTurnSession(
+    String(conversation._id),
     {
-      ...run?.lease?.ownershipFilter(),
-      _id: conversation._id,
-      isDeleted: false,
-    },
-    {
-      $set,
-      ...(patch.clearFailReason && { $unset: { failReason: 1 } }),
-      ...(patch.error && {
-        $push: {
-          conversationErrors: {
-            $each: [patch.error],
-            $slice: -MAX_CONVERSATION_ERRORS,
-          },
-        },
+      ...(edited.title !== undefined && { title: edited.title }),
+      lastActivityAt: patch.lastActivityAt,
+      ...(patch.status !== undefined && { status: patch.status }),
+      ...(patch.failReason !== undefined && { failReason: patch.failReason }),
+      ...(patch.failedRunBy !== undefined && {
+        failedRunBy: String(patch.failedRunBy),
       }),
+      ...(patch.clearFailReason && { clearFailReason: true }),
+      ...(Object.keys(modelInfo).length > 0 && { modelInfo }),
+      ...(patch.error && { error: patch.error }),
     },
-    dbSession ? { session: dbSession } : undefined,
+    run?.lease?.ownershipFilter(),
+    tx,
   );
-  return result.matchedCount > 0;
 };
 
 export interface CompletedTurnOptions {
-  session?: ClientSession | null;
+  session?: Tx;
   /** Stored on the answer row. */
   modelInfo?: IAIModel;
   /** Also copy `modelInfo` onto the session (the non-streaming routes do; streams set it when the turn starts). */
@@ -3103,18 +2787,42 @@ export interface CompletedTurnOptions {
   /** With `frame: 'turn'`, the rows the turn stored before its answer: its question, then any cards. */
   turnRows?: Array<Record<string, unknown>>;
   /** Called once the answer's write committed, before the response is built. */
-  onSaved?: (answer: Record<string, unknown>, citations: ICitation[]) => void;
+  onSaved?: (
+    answer: Record<string, unknown>,
+    citations: StoredCitation[],
+  ) => void;
   answer?: TurnAnswerHooks;
 }
 
-/** Inserts a turn's citations on the write's session; a no-op for none. */
-const insertCitations = async (
-  citations: ICitation[],
-  dbSession: ClientSession | null,
-): Promise<void> => {
-  if (citations.length === 0) return;
-  await Citation.insertMany(citations, dbSession ? { session: dbSession } : {});
-};
+/** A citation the AI service sent, as a turn stores it: under the org of the run. */
+const citationOf = (
+  citation: {
+    content: string;
+    chunkIndex: number;
+    citationType: string;
+    metadata?: Record<string, unknown>;
+  },
+  orgId: string,
+): NewCitation => ({
+  content: citation.content,
+  chunkIndex: citation.chunkIndex,
+  citationType: citation.citationType,
+  metadata: {
+    ...citation.metadata,
+    orgId,
+  },
+});
+
+/** A turn's citations, with their ids, before the answer that names them is written. */
+const draftTurnCitations = (
+  completeData: IAIResponse,
+  orgId: string,
+): StoredCitation[] =>
+  conversations().draftCitations(
+    (Array.isArray(completeData.citations) ? completeData.citations : []).map(
+      (citation) => citationOf(citation as never, orgId),
+    ),
+  );
 
 /** Saves the answer a turn produced and closes the session write; the lease is released by the caller afterwards. */
 export const saveCompletedTurn = async (
@@ -3127,20 +2835,7 @@ export const saveCompletedTurn = async (
   const noun = options.agent ? 'agent conversation' : 'conversation';
   try {
     // Built here, inserted inside the fenced write so a fenced-out run leaves none behind.
-    const citations = (
-      Array.isArray(completeData.citations) ? completeData.citations : []
-    ).map(
-      (citation: ICitation) =>
-        new Citation({
-          content: citation.content,
-          chunkIndex: citation.chunkIndex,
-          citationType: citation.citationType,
-          metadata: {
-            ...citation.metadata,
-            orgId,
-          },
-        }),
-    );
+    let citations = draftTurnCitations(completeData, orgId);
 
     const built = stampTurnRow(
       buildAIResponseMessage(
@@ -3176,30 +2871,34 @@ export const saveCompletedTurn = async (
 
     // Insert the answer before the session write — see "Ordering" in the Phase 1 plan: a crash
     // between the two leaves a persisted message under a stale (Inprogress) status, which is recoverable.
-    const insertedMessage = await turnWrite(run, session, async (dbSession) => {
-      await insertCitations(citations, dbSession);
+    const insertedMessage = await turnWrite(run, session, async (tx) => {
+      const stored = await conversations().insertDraftedCitations(
+        citations,
+        tx,
+      );
       const [inserted] = await appendMessages(
         conversation._id,
         conversation.orgId,
         [aiResponseMessage],
-        dbSession,
+        tx,
       );
       if (!inserted) {
         throw new InternalServerError(
           `Failed to save the answer of the ${noun}`,
         );
       }
-      if (!(await patchTurnSession(conversation, patch, run, dbSession))) {
+      if (!(await patchTurnSession(conversation, patch, run, tx))) {
         throw new InternalServerError(`Failed to update ${noun}`);
       }
-      await options.answer?.stored(inserted, { conversation, run, dbSession });
+      await options.answer?.stored(inserted, { conversation, run, tx });
+      citations = stored;
       return inserted;
     });
-    const answer = insertedMessage.toObject() as Record<string, unknown>;
+    const answer: Record<string, unknown> = { ...insertedMessage };
     options.onSaved?.(answer, citations);
 
     return (await attachPopulatedCitations(
-      conversation.toObject(),
+      sessionObject(conversation),
       options.frame === 'turn'
         ? [...(options.turnRows ?? []), answer]
         : [answer],
@@ -3223,7 +2922,7 @@ export const saveCompleteConversation = (
   conversation: IChatSessionDocument,
   completeData: IAIResponse,
   orgId: string,
-  session?: ClientSession | null,
+  session?: Tx,
   modelInfo?: IAIModel,
   run?: TurnRun,
   answer?: TurnAnswerHooks,
@@ -3271,10 +2970,10 @@ export const addErrorToConversation = (
   conversation: IChatSessionDocument,
   errorMessage: string,
   errorType?: string,
-  messageId?: mongoose.Types.ObjectId,
+  messageId?: IdLike,
   stack?: string,
   metadata?: Map<string, any>,
-  requestedBy?: mongoose.Types.ObjectId,
+  requestedBy?: IdLike,
 ): void => {
   if (!conversation.conversationErrors) {
     conversation.conversationErrors = [];
@@ -3300,9 +2999,9 @@ export const addErrorToConversation = (
     message: errorMessage,
     errorType: aguiCode,
     timestamp: new Date(),
-    messageId,
+    messageId: driverIdOf(messageId),
     metadata: mergedMetadata,
-    ...(requestedBy && { requestedBy }),
+    ...(requestedBy && { requestedBy: toDriverId(String(requestedBy)) }),
   });
 };
 
@@ -3311,14 +3010,12 @@ export const addErrorToConversation = (
  * Node frees the thread soon. Well above the heartbeat so a few missed beats
  * never hand a live run's thread to a second writer.
  */
-const ACTIVE_RUN_WINDOW_MS = 10 * 60 * 1000;
 const RUN_HEARTBEAT_MS = 60 * 1000;
 /** Covers Stop followed straight by a new message: the old run is still winding down after the cancel. */
 const ACTIVE_RUN_SETTLE_MS = 15_000;
-const ACTIVE_RUN_POLL_MS = 250;
 
 export interface RunReservation {
-  sessionId: mongoose.Types.ObjectId;
+  sessionId: string;
   /** Set on the thread while this run owns it; release and heartbeat only act on a match. */
   runId: string;
   /** What the thread was before the run, for `releaseRun` to put back. */
@@ -3333,64 +3030,15 @@ export interface RunReservation {
  *
  * Waits briefly when a run is going so a quick Stop-then-send isn't refused
  * while the cancelled run finishes saving, then refuses with a conflict.
- * Returns null when no session matches `filter`, leaving the caller's own
+ * Returns null when no session matches `ref`, leaving the caller's own
  * lookup to report that. A status older than the run cap counts as idle, so a
- * crashed server can't lock a thread. Reads and writes without a session on
- * purpose: inside a transaction snapshot the status would never change.
+ * crashed server can't lock a thread.
  */
-export const reserveRun = async (
-  filter: QueryFilter<IChatSessionDocument>,
+export const reserveRun = (
+  ref: SessionRef,
   settleMs: number = ACTIVE_RUN_SETTLE_MS,
-): Promise<RunReservation | null> => {
-  const deadline = Date.now() + settleMs;
-  const runId = randomUUID();
-  for (;;) {
-    const now = Date.now();
-    const previous = await ChatSession.findOneAndUpdate(
-      {
-        $and: [
-          filter,
-          {
-            $or: [
-              { status: { $ne: CONVERSATION_STATUS.INPROGRESS } },
-              { lastActivityAt: null },
-              { lastActivityAt: { $lte: now - ACTIVE_RUN_WINDOW_MS } },
-            ],
-          },
-        ],
-      },
-      {
-        $set: {
-          status: CONVERSATION_STATUS.INPROGRESS,
-          lastActivityAt: now,
-          activeRunId: runId,
-        },
-      },
-      { returnDocument: 'before' },
-    )
-      .select('status')
-      .lean();
-    if (previous) {
-      const was = String(previous.status ?? CONVERSATION_STATUS.COMPLETE);
-      return {
-        sessionId: previous._id,
-        runId,
-        previousStatus:
-          was === CONVERSATION_STATUS.INPROGRESS
-            ? CONVERSATION_STATUS.FAILED
-            : was,
-      };
-    }
-    const exists = await ChatSession.findOne(filter).select('_id').lean();
-    if (!exists) return null;
-    if (Date.now() >= deadline) {
-      throw new ConflictError(
-        'A response is still being generated for this conversation. Wait for it to finish, or stop it, then send your message again.',
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, ACTIVE_RUN_POLL_MS));
-  }
-};
+): Promise<RunReservation | null> =>
+  conversations().reserveRunOn(ref, settleMs);
 
 /**
  * Gives the thread back when a run that was reserved never got going, or as a
@@ -3405,17 +3053,10 @@ export const releaseRun = async (
 ): Promise<void> => {
   if (!reservation) return;
   try {
-    await ChatSession.findOneAndUpdate(
-      {
-        _id: reservation.sessionId,
-        status: CONVERSATION_STATUS.INPROGRESS,
-        activeRunId: reservation.runId,
-      },
-      { $set: { status: reservation.previousStatus } },
-    ).lean();
+    await conversations().releaseRun(reservation);
   } catch (error: unknown) {
     logger.warn('Failed to release the run reservation', {
-      sessionId: String(reservation.sessionId),
+      sessionId: reservation.sessionId,
       error: error instanceof Error ? error.message : String(error),
     });
   }
@@ -3432,7 +3073,7 @@ export const releaseRun = async (
  */
 export const keepRunAlive = (
   stream: { once(event: 'close', listener: () => void): unknown },
-  sessionId: mongoose.Types.ObjectId,
+  sessionId: IdLike,
   runId?: string,
   lease?: LeaseHandle,
 ): void => {
@@ -3440,15 +3081,7 @@ export const keepRunAlive = (
   const timer = setInterval(() => {
     void (async () => {
       try {
-        await ChatSession.updateOne(
-          {
-            _id: sessionId,
-            status: CONVERSATION_STATUS.INPROGRESS,
-            ...(runId ? { activeRunId: runId } : {}),
-          },
-          { $set: { lastActivityAt: Date.now() } },
-          { timestamps: false },
-        );
+        await conversations().touchRun(String(sessionId), runId);
       } catch (error: unknown) {
         logger.warn('Failed to record run activity', {
           sessionId: String(sessionId),
@@ -3464,7 +3097,7 @@ export const keepRunAlive = (
 };
 
 interface FailedTurnOptions {
-  session?: ClientSession | null;
+  session?: Tx;
   errorType?: string;
   stack?: string;
   metadata?: Map<string, unknown>;
@@ -3503,7 +3136,7 @@ const persistFailedTurn = async (
     const errorsBefore = conversation.conversationErrors?.length ?? 0;
     const onConversation = failsOnConversation(run, conversation);
     conversation.status = CONVERSATION_STATUS.FAILED;
-    conversation.failedRunBy = askerOfTurn(run, conversation);
+    conversation.failedRunBy = driverIdOf(askerOfTurn(run, conversation));
     const now = Date.now();
     conversation.lastActivityAt = now;
     if (onConversation) {
@@ -3573,7 +3206,7 @@ const persistFailedTurn = async (
 export const markConversationFailed = (
   conversation: IChatSessionDocument,
   failReason: string,
-  session?: ClientSession | null,
+  session?: Tx,
   errorType?: string,
   stack?: string,
   metadata?: Map<string, unknown>,
@@ -3604,9 +3237,9 @@ export const markConversationFailed = (
 export const savePartialConversation = async (
   conversation: IChatSessionDocument,
   partialText: string,
-  session?: ClientSession | null,
+  session?: Tx,
   options?: {
-    replaceMessageId?: mongoose.Types.ObjectId | string;
+    replaceMessageId?: IdLike;
     parts?: IMessagePart[];
     run?: TurnRun;
   },
@@ -3679,9 +3312,9 @@ export const savePartialConversation = async (
  */
 export const replaceMessageWithError = async (
   conversation: IChatSessionDocument,
-  messageId: mongoose.Types.ObjectId | string,
+  messageId: IdLike,
   errorMessage: string,
-  session?: ClientSession | null,
+  session?: Tx,
   errorType?: string,
   stack?: string,
   metadata?: Map<string, any>,
@@ -3693,13 +3326,11 @@ export const replaceMessageWithError = async (
     const onConversation = failsOnConversation(run, conversation);
     const now = Date.now();
     conversation.status = CONVERSATION_STATUS.FAILED;
-    conversation.failedRunBy = askerOfTurn(run, conversation);
+    conversation.failedRunBy = driverIdOf(askerOfTurn(run, conversation));
     conversation.lastActivityAt = now;
 
     const messageObjectId =
-      typeof messageId === 'string'
-        ? new mongoose.Types.ObjectId(messageId)
-        : messageId;
+      typeof messageId === 'string' ? toDriverId(messageId) : messageId;
 
     if (onConversation) {
       conversation.failReason = errorMessage;
@@ -3777,7 +3408,7 @@ export const saveCompleteAgentConversation = (
   conversation: IChatSessionDocument,
   completeData: IAIResponse,
   orgId: string,
-  session?: ClientSession | null,
+  session?: Tx,
   modelInfo?: IAIModel,
   run?: TurnRun,
 ): Promise<Record<string, unknown>> =>
@@ -3795,7 +3426,7 @@ export const saveCompleteAgentConversation = (
 export const markAgentConversationFailed = (
   conversation: IChatSessionDocument,
   failReason: string,
-  session?: ClientSession | null,
+  session?: Tx,
   errorType?: string,
   stack?: string,
   metadata?: Map<string, unknown>,
@@ -3832,7 +3463,7 @@ export const buildAgentConversationSortOptions = (req: any) => {
  * Delete agent conversation (soft delete)
  */
 export const deleteAgentConversation = async (
-  conversationId: mongoose.Types.ObjectId,
+  conversationId: IdLike,
   agentKey: string,
   userId: string,
   orgId: string,
@@ -3840,11 +3471,12 @@ export const deleteAgentConversation = async (
   onDeleted?: (tx: Tx) => Promise<void>,
   // Runs once access is confirmed and before the delete, outside any unit of work; a throw keeps the conversation.
   beforeDelete?: () => Promise<void>,
-): Promise<IChatSessionDocument | null> => {
+): Promise<ChatSessionDto | null> => {
   if (!userId) {
     return null;
   }
   try {
+<<<<<<< oss
     const live = {
       ...ONLY_AGENT,
       _id: conversationId,
@@ -3855,9 +3487,28 @@ export const deleteAgentConversation = async (
     const conversation = await ChatSession.findOne(live);
 
     if (!conversation) {
+||||||| ee-base
+    const conversation = await ChatSession.findOne({
+      ...ONLY_AGENT,
+      _id: conversationId,
+      agentKey,
+      orgId,
+      isDeleted: false,
+    });
+
+    if (!conversation) {
+=======
+    const updatedConversation = await conversations().softDeleteAgentChat(
+      { id: String(conversationId), agentKey, orgId },
+      userId,
+      beforeDelete,
+    );
+    if (!updatedConversation) {
+>>>>>>> ee-change
       return null;
     }
 
+<<<<<<< oss
     await beforeDelete?.();
 
     if (onDeleted === undefined) {
@@ -3894,6 +3545,17 @@ export const deleteAgentConversation = async (
       return null;
     }
 
+||||||| ee-base
+    await beforeDelete?.();
+
+    conversation.isDeleted = true;
+    conversation.deletedBy = userId as any;
+    conversation.lastActivityAt = Date.now();
+
+    const updatedConversation = await conversation.save();
+
+=======
+>>>>>>> ee-change
     logger.debug('Agent conversation deleted', {
       conversationId,
       agentKey,
@@ -3908,10 +3570,6 @@ export const deleteAgentConversation = async (
       userId,
       error: error.message,
     });
-    // A malformed id can match nothing; any other failure is not "not found".
-    if (error instanceof mongoose.Error.CastError) {
-      return null;
-    }
     throw error;
   }
 };
@@ -4068,8 +3726,8 @@ export const handleRegenerationStreamData = (
   chunk: Buffer,
   buffer: string,
   existingConversation: IChatSessionDocument | null,
-  messageId: mongoose.Types.ObjectId | string | null,
-  session: ClientSession | null,
+  messageId: IdLike | null,
+  session: Tx | undefined,
   requestId: string,
   res: Response,
   onCompleteData: (data: IAIResponse) => void,
@@ -4334,33 +3992,34 @@ export const handleRegenerationStreamData = (
 export const handleRegenerationSuccess = async (
   completeData: IAIResponse,
   existingConversation: IChatSessionDocument,
-  messageId: mongoose.Types.ObjectId | string,
+  messageId: IdLike,
   orgId: string,
-  session: ClientSession | null,
+  session: Tx | undefined,
   modelInfo?: IAIModel,
   askUserQuestionPayload?: unknown,
-  staleAskToolCallIds?: mongoose.Types.ObjectId[],
+  staleAskToolCallIds?: IdLike[],
   run?: TurnRun,
   frame?: StreamFrame,
   answer?: TurnAnswerHooks,
 ): Promise<{
   conversation: any;
-  savedCitations: ICitation[];
+  savedCitations: StoredCitation[];
 }> => {
   // Built here, inserted inside the fenced write so a fenced-out run leaves none behind.
-  const savedCitations: ICitation[] =
-    (completeData.citations as ICitation[] | undefined)?.map(
-      (citation: ICitation) =>
-        new Citation({
-          content: citation.content,
-          chunkIndex: citation.chunkIndex ?? 0,
-          citationType: citation.citationType,
-          metadata: {
-            ...citation.metadata,
-            orgId,
-          },
-        }),
-    ) ?? [];
+  let savedCitations: StoredCitation[] = conversations().draftCitations(
+    (
+      (completeData.citations as unknown as
+        | Array<{
+            content: string;
+            chunkIndex?: number;
+            citationType: string;
+            metadata?: Record<string, unknown>;
+          }>
+        | undefined) ?? []
+    ).map((citation) =>
+      citationOf({ ...citation, chunkIndex: citation.chunkIndex ?? 0 }, orgId),
+    ),
+  );
 
   // Build AI response message and replace the original message with it,
   // preserving the original's _id/seq (see updateMessageById).
@@ -4419,14 +4078,17 @@ export const handleRegenerationSuccess = async (
   // The replacement answer carries its own questions payload, so the rows the
   // discarded run left beside it are stale. Non-fatal without a transaction; inside
   // one (fenced, replica set) a failed removal aborts it and the write fails as a whole.
-  let removedIds: mongoose.Types.ObjectId[] = [];
-  const updatedMessage = await turnWrite(run, session, async (dbSession) => {
-    await insertCitations(savedCitations, dbSession);
+  let removedIds: IdLike[] = [];
+  const updatedMessage = await turnWrite(run, session, async (tx) => {
+    const stored = await conversations().insertDraftedCitations(
+      savedCitations,
+      tx,
+    );
     const replaced = await updateMessageById(
       messageId,
       existingConversation.orgId,
       aiResponseMessage,
-      dbSession,
+      tx,
     );
     if (!replaced) {
       throw new InternalServerError(
@@ -4436,11 +4098,9 @@ export const handleRegenerationSuccess = async (
     await answer?.stored(replaced, {
       conversation: existingConversation,
       run,
-      dbSession,
+      tx,
     });
-    if (
-      !(await patchTurnSession(existingConversation, patch, run, dbSession))
-    ) {
+    if (!(await patchTurnSession(existingConversation, patch, run, tx))) {
       throw new InternalServerError(
         'Failed to update conversation with regenerated response',
       );
@@ -4453,7 +4113,7 @@ export const handleRegenerationSuccess = async (
             sessionId: existingConversation._id,
             orgId: existingConversation.orgId,
           },
-          dbSession,
+          tx,
           run?.requestedBy,
         );
         removedIds = staleAskToolCallIds;
@@ -4468,6 +4128,7 @@ export const handleRegenerationSuccess = async (
         );
       }
     }
+    savedCitations = stored;
     return replaced;
   });
 
@@ -4475,8 +4136,8 @@ export const handleRegenerationSuccess = async (
   // citationMaps for the entire conversation. Otherwise previous messages lose
   // inline citation chips (see attachPopulatedCitations docstring).
   const responseConversation = await attachPopulatedCitations(
-    existingConversation.toObject(),
-    [updatedMessage.toObject()],
+    sessionObject(existingConversation),
+    [{ ...updatedMessage }],
     savedCitations,
     session,
     turnViewerId(run, existingConversation),
@@ -4499,29 +4160,35 @@ export const handleRegenerationSuccess = async (
  */
 export const reloadForErrorFrame = async (
   conversationId: string,
-  messageId: mongoose.Types.ObjectId | string,
+  messageId: IdLike,
   run: TurnRun | undefined,
   frame?: StreamFrame,
-  mongoSession?: ClientSession | null,
+  tx?: Tx,
 ): Promise<Record<string, unknown> | undefined> => {
-  const conversation = await ChatSession.findById(conversationId);
+  const conversation = await conversations().findById(conversationId);
   if (!conversation) return undefined;
+  const turnRow =
+    frame === 'turn'
+      ? await conversations().findLiveRow(
+          conversation._id,
+          String(messageId),
+          tx,
+        )
+      : undefined;
   const messages =
     frame === 'turn'
-      ? await ChatSessionMessage.find(
-          { _id: messageId, sessionId: conversation._id, ...NOT_REMOVED },
-          null,
-          mongoSession ? { session: mongoSession } : undefined,
-        ).lean()
+      ? turnRow
+        ? [turnRow]
+        : []
       : await framedMessages(
           conversation._id,
           conversation.orgId,
           false,
-          mongoSession,
+          tx,
         );
   return {
     ...(attachMessages(
-      conversation.toObject(),
+      conversation,
       messages,
       turnViewerId(run, conversation),
     ) as Record<string, unknown>),
@@ -4536,9 +4203,9 @@ export const handleRegenerationError = async (
   res: Response,
   error: Error | any,
   existingConversation: IChatSessionDocument | null,
-  messageId: mongoose.Types.ObjectId | string | null,
+  messageId: IdLike | null,
   conversationId: string,
-  session: ClientSession | null,
+  session: Tx | undefined,
   requestId: string,
   errorType: string = 'regeneration_error',
   protocol?: SSEProtocol,

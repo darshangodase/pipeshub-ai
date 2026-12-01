@@ -6,6 +6,7 @@ import { NotificationConsumer } from '../../../../src/modules/notification/servi
 import { NotificationProducer, EventType } from '../../../../src/modules/notification/service/notification.producer';
 import { NotificationService } from '../../../../src/modules/notification/service/notification.service';
 import { setNotificationRepository } from '../../../../src/libs/repositories/notification';
+import { MongoNotificationRepository } from '../../../../src/libs/repositories/notification/mongo';
 import { setOutboxRepository } from '../../../../src/libs/repositories/outbox';
 import { forOrg, getCurrentOrgId } from '../../../../src/libs/context/orgContext';
 import {
@@ -96,7 +97,11 @@ describe('notification/service/notification.signed-text', () => {
       (Array.isArray(ids) ? ids : []).map(String),
     );
     insertNew = sinon.stub().callsFake(store);
-    setNotificationRepository({ insertNew } as never);
+    // The consumer checks each row with the schema (invalidPaths) before it stores it.
+    setNotificationRepository({
+      invalidPaths: (row: never) => new MongoNotificationRepository().invalidPaths(row),
+      insertNew,
+    } as never);
     setOutboxRepository({
       append: async (row: { value: string } & Record<string, unknown>) => {
         outbox.push({ org: getCurrentOrgId(), row });

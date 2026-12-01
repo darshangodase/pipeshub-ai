@@ -10,6 +10,16 @@ describe('Mongo repository seam', () => {
       expect(e.statusCode).to.equal(409)
       expect(e.metadata).to.deep.equal({ key: 'orgId,name' })
     })
+    it('names the index a bulk write hit from its first write error, or from its message, never the values', () => {
+      const viaErr = mapMongoError({ code: 11000, writeErrors: [{ err: { keyPattern: { sessionId: 1, clientMessageId: 1 } } }] }) as UniqueConstraintError
+      expect(viaErr.metadata).to.deep.equal({ key: 'sessionId,clientMessageId' })
+      const viaWriteError = mapMongoError({ code: 11000, writeErrors: [{ keyPattern: { creationKey: 1 } }] }) as UniqueConstraintError
+      expect(viaWriteError.metadata).to.deep.equal({ key: 'creationKey' })
+      const message = 'E11000 duplicate key error collection: app.messages index: sessionId_1_clientMessageId_1 dup key: { clientMessageId: "secret@x.com" }'
+      const viaMessage = mapMongoError({ code: 11000, message }) as UniqueConstraintError
+      expect(viaMessage.metadata).to.deep.equal({ key: 'sessionId_1_clientMessageId_1' })
+      expect(mapMongoError({ code: 11000, message: 'E11000 duplicate key' }) as UniqueConstraintError).to.have.nested.property('metadata.key', '')
+    })
     it('maps a mongoose VersionError', () => {
       expect(mapMongoError({ name: 'VersionError' })).to.be.instanceOf(VersionConflictError)
     })

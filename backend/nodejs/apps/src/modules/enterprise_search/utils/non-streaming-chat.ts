@@ -1,4 +1,3 @@
-import { ClientSession } from 'mongoose';
 import { AIServiceCommand } from '../../../libs/commands/ai_service/ai.service.command';
 import { HttpMethod } from '../../../libs/enums/http-methods.enum';
 import { unansweredCallError } from '../../../libs/errors/backend-error';
@@ -7,14 +6,16 @@ import {
   InternalServerError,
 } from '../../../libs/errors/http.errors';
 import { Logger } from '../../../libs/services/logger.service';
-import { ChatSession } from '../schema/chat.session.schema';
+import {
+  getConversationRepository,
+  type MessageDto,
+  type NewSession,
+} from '../../../libs/repositories/conversation';
 import {
   AIServiceResponse,
   IAIModel,
   IAIResponse,
-  IChatSession,
   IChatSessionDocument,
-  IChatSessionMessageDocument,
   IMessage,
 } from '../types/conversation.interfaces';
 import { RunLostError } from '../services/conversation/domain/errors';
@@ -55,29 +56,29 @@ const logger = Logger.getInstance({ service: 'Non-streaming chat' });
 /** Set on success and failure so a caller can find the conversation a failed turn left behind. */
 export const CONVERSATION_ID_HEADER = 'X-Conversation-Id';
 
-const withSession = (
-  session: ClientSession | null,
-): { session: ClientSession } | undefined =>
-  session ? { session } : undefined;
-
+/** Creates the conversation and its first row in one short unit of work. */
 export const openConversation = (
-  fields: Partial<IChatSession>,
+  fields: NewSession,
   userMessage: IMessage,
 ): Promise<{
   conversation: IChatSessionDocument;
-  userRow: IChatSessionMessageDocument;
+  userRow: MessageDto;
 }> =>
-  inShortTransaction(async (session) => {
-    const conversation = (await new ChatSession(fields).save(
-      withSession(session),
-    )) as IChatSessionDocument;
+  inShortTransaction(async (tx) => {
+    const conversation = await getConversationRepository().createSession(
+      fields,
+      tx,
+    );
     const [userRow] = await appendMessages(
       conversation._id,
       conversation.orgId,
       [userMessage],
-      session,
+      tx,
     );
-    return { conversation, userRow: userRow as IChatSessionMessageDocument };
+    return {
+      conversation: conversation as unknown as IChatSessionDocument,
+      userRow: userRow as MessageDto,
+    };
   });
 
 /** Who is asking. */
@@ -177,7 +178,7 @@ export const completeTurn = async (
       await markFailed(
         conversation,
         failReason,
-        null,
+        undefined,
         errorType,
         stack,
         undefined,
@@ -257,7 +258,7 @@ export const completeTurn = async (
       conversation,
       response.data,
       String(conversation.orgId),
-      null,
+      undefined,
       options.modelInfo,
       options.run,
       options.answer,

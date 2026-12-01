@@ -4,6 +4,7 @@ import { pickStore } from '../store-select';
 import type { ConversationRepository } from './types';
 
 export * from './types';
+export * from './scope';
 
 let repo: ConversationRepository | undefined;
 

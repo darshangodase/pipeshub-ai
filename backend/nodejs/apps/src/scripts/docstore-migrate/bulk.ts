@@ -131,7 +131,9 @@ export async function bulk(
         const offered = winners
           ? b.docs.filter((d) => winners.has(String(d._id).toLowerCase()))
           : b.docs;
-        const docs = offered.map((d) => toNeutral(d, rep, m.collection));
+        const docs = offered.map((d) =>
+          toNeutral(d, rep, m.collection, m.extension),
+        );
         const stats = docs.length
           ? await rt.jobs(async (tx, k) => {
               await js.guardWrite(k);

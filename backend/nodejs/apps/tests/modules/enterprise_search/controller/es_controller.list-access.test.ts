@@ -7,10 +7,7 @@ import * as controller from '../../../../src/modules/enterprise_search/controlle
 import { ChatSession } from '../../../../src/modules/enterprise_search/schema/chat.session.schema'
 import { ChatSessionMessage } from '../../../../src/modules/enterprise_search/schema/chat.session.message.schema'
 import { Project } from '../../../../src/modules/projects/schema/project.schema'
-import {
-  addComputedFields,
-  buildFilter,
-} from '../../../../src/modules/enterprise_search/utils/utils'
+import { addComputedFields } from '../../../../src/modules/enterprise_search/utils/utils'
 import * as searchUtils from '../../../../src/modules/enterprise_search/utils/utils'
 import { EXCLUDE_AGENT, ONLY_AGENT } from '../../../../src/modules/enterprise_search/constants/constants'
 import { FakeAIBackend, FakeSSEResponse, InMemoryChatStore, oid, settle } from './chat-test-harness'
@@ -99,6 +96,30 @@ async function legacy(filter: Filter, userId: Types.ObjectId, stripShared: boole
 }
 
 /** The removed `buildAgentConversationFilter` / `buildAgentSharedWithMeFilter`, with no query params: the default oracle. */
+/**
+ * The chat-list filter the handlers built before the repository seam (`buildFilter` in utils.ts), as the oracle: the
+ * organisation, live and not archived, and the caller's own, share-row and project branches. The query parameters it
+ * also read (search, dates, project, shared) are not set by these cases.
+ */
+const legacyChatFilter = (
+  orgId: string,
+  userId: string,
+  owned = true,
+  shared = true,
+  accessibleProjectIds?: Types.ObjectId[],
+): Filter => ({
+  orgId: new Types.ObjectId(orgId),
+  isDeleted: false,
+  isArchived: false,
+  $or: [
+    ...(owned ? [{ userId: new Types.ObjectId(userId) }] : []),
+    ...(shared ? [{ $and: [{ isShared: true }, { 'sharedWith.userId': new Types.ObjectId(userId) }] }] : []),
+    ...(shared && accessibleProjectIds && accessibleProjectIds.length > 0
+      ? [{ projectId: { $in: accessibleProjectIds }, projectVisibility: 'project' }]
+      : []),
+  ],
+})
+
 const legacyAgentOwn = (orgId: string, userId: string, agentKey: string, projectIds: Types.ObjectId[] = []): Filter => ({
   ...ONLY_AGENT,
   agentKey,
@@ -130,8 +151,6 @@ describe('es_controller list surfaces', () => {
   })
 
   describe('default: same ids and row shape as the filters they replaced', () => {
-    const req = (userId: Types.ObjectId, query: Record<string, string> = {}): never =>
-      ({ query, params: { agentKey: AGENT_KEY }, user: { userId: String(userId), orgId: String(ORG) } }) as never
     const archived = { isArchived: true, archivedBy: { $exists: true } }
     const projects = [PROJECT]
 
@@ -151,7 +170,7 @@ describe('es_controller list surfaces', () => {
           seedWorld()
           const handler = withListScope(controller.getAllConversations as JsonHandler, 'chat', chatListScope, DEFAULT_SCOPE)
           const out = await call<{ conversations: Row[] }>(handler, actor.id)
-          const filter = { ...buildFilter(req(actor.id), org, user, undefined, true, false), ...EXCLUDE_AGENT }
+          const filter = { ...legacyChatFilter(org, user, true, false), ...EXCLUDE_AGENT }
           expectSame(out.body.conversations, await legacy(filter, actor.id, false))
         })
 
@@ -159,7 +178,7 @@ describe('es_controller list surfaces', () => {
           seedWorld()
           const handler = withListScope(controller.getAllConversations as JsonHandler, 'chat', chatListScope, DEFAULT_SCOPE)
           const out = await call<{ conversations: Row[] }>(handler, actor.id, { query: { source: 'shared' } })
-          const filter = { ...buildFilter(req(actor.id), org, user, undefined, false, true, undefined, projects), ...EXCLUDE_AGENT }
+          const filter = { ...legacyChatFilter(org, user, false, true, projects), ...EXCLUDE_AGENT }
           expectSame(out.body.conversations, await legacy(filter, actor.id, true))
         })
 
@@ -167,7 +186,7 @@ describe('es_controller list surfaces', () => {
           seedWorld()
           const handler = withListScope(controller.listAllArchivesConversation(appConfig) as JsonHandler, 'chat', chatArchivesScope, DEFAULT_SCOPE)
           const out = await call<{ conversations: Row[] }>(handler, actor.id)
-          const filter = { ...buildFilter(req(actor.id), org, user), ...archived, ...EXCLUDE_AGENT }
+          const filter = { ...legacyChatFilter(org, user), ...archived, ...EXCLUDE_AGENT }
           expectSame(out.body.conversations, await legacy(filter, actor.id, false), false)
         })
 
@@ -201,7 +220,7 @@ describe('es_controller list surfaces', () => {
             DEFAULT_SCOPE,
           )
           const out = await call<{ conversations: Row[] }>(handler, actor.id, { query: { search: 'archived' } })
-          const assistant = { ...buildFilter(req(actor.id), org, user), ...archived, ...EXCLUDE_AGENT }
+          const assistant = { ...legacyChatFilter(org, user), ...archived, ...EXCLUDE_AGENT }
           const expected = [
             ...(await legacy(assistant, actor.id, false)),
             ...(await legacy({ ...legacyAgentOwn(org, user, AGENT_KEY), ...archived }, actor.id, false)).filter(

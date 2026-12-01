@@ -22,6 +22,8 @@ import { ProjectService } from '../../../../src/modules/projects/services/projec
 import { ProjectKnowledgeBaseService } from '../../../../src/modules/projects/services/project-kb.service'
 import { setConversationContext } from '../../../../src/modules/enterprise_search/services/conversation/http/conversation-context'
 import { ChatSession } from '../../../../src/modules/enterprise_search/schema/chat.session.schema'
+import type { SessionReadScope } from '../../../../src/libs/repositories/conversation'
+import { readScopeFilter } from '../../../../src/libs/repositories/conversation/scoped/mongo'
 import { AIServiceCommand } from '../../../../src/libs/commands/ai_service/ai.service.command'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../../../src/libs/errors/http.errors'
 import { classifyError } from '../../../../src/libs/utils/error-class'
@@ -140,7 +142,16 @@ describe('project.controller', () => {
   })
 
   describe('listProjects', () => {
-    const LIST_FILTER = { $and: [{ marker: 'from-guard' }] }
+    /** The guard's list scope; the project ids mark it as the guard's own, not one the handler built. */
+    const LIST_SCOPE: SessionReadScope = {
+      orgId: VALID_OID2,
+      userId: VALID_OID,
+      target: { kind: 'any' },
+      owned: true,
+      shared: true,
+      shareRows: true,
+      projectIds: ['from-guard'],
+    }
 
     it('paginates and returns totalPages computed from totalCount/limit', async () => {
       stubNoTeamMemberships()
@@ -150,7 +161,7 @@ describe('project.controller', () => {
       const req = createMockRequest({
         query: { page: 1, limit: 10, scope: 'mine', includeArchived: false },
       })
-      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listFilter: LIST_FILTER })
+      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listScope: LIST_SCOPE })
       const res = createMockResponse()
       const next = createMockNext()
 
@@ -179,7 +190,7 @@ describe('project.controller', () => {
           isArchived: true,
         },
       })
-      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listFilter: LIST_FILTER })
+      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listScope: LIST_SCOPE })
       const res = createMockResponse()
       const next = createMockNext()
 
@@ -189,7 +200,7 @@ describe('project.controller', () => {
       expect(listStub.firstCall.args[2]).to.deep.include({
         includeArchived: false,
         isArchived: true,
-        visibleConversations: LIST_FILTER,
+        visibleConversations: LIST_SCOPE,
       })
     })
 
@@ -199,7 +210,7 @@ describe('project.controller', () => {
       sinon.stub(ProjectService, 'list').rejects(error)
 
       const req = createMockRequest({ query: { page: 1, limit: 10, scope: 'mine', includeArchived: false } })
-      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listFilter: LIST_FILTER })
+      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listScope: LIST_SCOPE })
       const res = createMockResponse()
       const next = createMockNext()
 
@@ -217,7 +228,7 @@ describe('project.controller', () => {
       const req = createMockRequest({
         query: { page: 1, limit: 10, scope: 'all', includeArchived: false },
       })
-      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listFilter: LIST_FILTER })
+      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listScope: LIST_SCOPE })
       const res = createMockResponse()
       const next = createMockNext()
 
@@ -675,6 +686,16 @@ describe('project.controller', () => {
   })
 
   describe('getProjectConversations', () => {
+    /** A list guard's scope: the caller's own conversations. */
+    const OWN_CHATS: SessionReadScope = {
+      orgId: VALID_OID2,
+      userId: VALID_OID,
+      target: { kind: 'any' },
+      owned: true,
+      shared: false,
+      shareRows: false,
+      projectIds: [],
+    }
     function makeFindChain(result: any[]) {
       return {
         sort: sinon.stub().returnsThis(),
@@ -697,7 +718,7 @@ describe('project.controller', () => {
       sinon.stub(ChatSession, 'countDocuments').resolves(2)
 
       const req = createMockRequest({ params: { projectId: PROJECT_ID }, query: { page: 1, limit: 20 } })
-      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listFilter: { $and: [] } })
+      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listScope: OWN_CHATS })
       const res = createMockResponse()
       await getProjectConversations(createMockAppConfig())(req, res, createMockNext())
 
@@ -715,7 +736,7 @@ describe('project.controller', () => {
       sinon.stub(ChatSession, 'countDocuments').resolves(0)
 
       const req = createMockRequest({ params: { projectId: PROJECT_ID }, query: { page: 1, limit: 20 } })
-      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listFilter: { $and: [] } })
+      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listScope: OWN_CHATS })
       const res = createMockResponse()
       const next = createMockNext()
 
@@ -733,15 +754,15 @@ describe('project.controller', () => {
       sinon.stub(ProjectService, 'assertAccess').resolves({ role: 'viewer', project: makeProjectDoc() })
       const findStub = sinon.stub(ChatSession, 'find').returns(makeFindChain([]) as any)
       const countStub = sinon.stub(ChatSession, 'countDocuments').resolves(0)
-      const listFilter = { $and: [{ marker: 'from-guard' }] }
+      const listScope: SessionReadScope = { ...OWN_CHATS, shared: true, shareRows: true, projectIds: [PROJECT_ID] }
 
       const req = createMockRequest({ params: { projectId: PROJECT_ID }, query: { page: 1, limit: 20 } })
-      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listFilter })
+      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listScope })
       await getProjectConversations(createMockAppConfig())(req, createMockResponse(), createMockNext())
 
       const filter = findStub.firstCall.args[0] as any
       expect(Object.keys(filter)).to.deep.equal(['$and'])
-      expect(filter.$and[0]).to.equal(listFilter)
+      expect(filter.$and[0]).to.deep.equal(readScopeFilter(listScope))
       expect(filter.$and[1].projectId.toString()).to.equal(PROJECT_ID)
       expect(countStub.firstCall.args[0]).to.equal(filter)
     })
@@ -765,7 +786,7 @@ describe('project.controller', () => {
       sinon.stub(ProjectService, 'assertAccess').rejects(error)
 
       const req = createMockRequest({ params: { projectId: PROJECT_ID }, query: { page: 1, limit: 20 } })
-      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listFilter: { $and: [] } })
+      setConversationContext(req, { caller: { userId: VALID_OID, orgId: VALID_OID2, teamIds: [] }, listScope: OWN_CHATS })
       const res = createMockResponse()
       const next = createMockNext()
 

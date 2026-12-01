@@ -39,7 +39,8 @@ export type ColType =
   | 'bigint' //       bigint or numeric; a number when exact, else a decimal string
   | 'oid_array' //    array column of ids
   | 'text_array' //   array column of text
-  | 'sha256'; //      the column holds the SHA-256 hex of the string at the path
+  | 'sha256' //       the column holds the SHA-256 hex of the string at the path
+  | 'ext'; //         jsonb of the fields a build's schema adds (path ''), spread at the document's root; dates tagged
 
 export type Presence = 'omit' | 'null' | 'listed';
 
@@ -102,6 +103,8 @@ export interface CollectionMapping {
    * comparison). reset empties them with the migrate login, after the copied rows (`reset.ts`).
    */
   sideTables?: string[];
+  /** The fields a build's own schema adds to these documents are kept in an `ext` column (`extension-fields.ts`). */
+  extension?: 'session' | 'message' | 'project';
   /** Root columns that are keys, copies or computed from other fields: not part of the document. */
   derived: string[];
   /** Document paths deliberately not copied, with the reason; the verifier removes them from the source side and lists them. */

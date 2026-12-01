@@ -1,7 +1,8 @@
 import type { TurnLabel } from '../../../../agent-harness/domain/turn-labels';
 import type { RunCommand } from '../../../../agent-harness/domain/commands';
 import { Response } from 'express';
-import { ClientSession, Types } from 'mongoose';
+import type { MessageDto } from '../../../../../libs/repositories/conversation';
+import type { Tx } from '../../../../../libs/repositories/uow';
 import { AuthenticatedUserRequest } from '../../../../../libs/middlewares/types';
 import type { ProjectDto } from '../../../../projects/types/project.interfaces';
 import { AppConfig } from '../../../../tokens_manager/config/config';
@@ -10,7 +11,6 @@ import {
   IAIResponse,
   IChatAttachmentRef,
   IChatSessionDocument,
-  IChatSessionMessageDocument,
   IMessage,
   IMessagePart,
 } from '../../../types/conversation.interfaces';
@@ -48,8 +48,8 @@ export interface FirstTurnInput {
   deps: ConversationTurnDeps;
   req: AuthenticatedUserRequest;
   target: ChatTarget;
-  userId: Types.ObjectId | string;
-  orgId: Types.ObjectId | string;
+  userId: { toString(): string } | string;
+  orgId: { toString(): string } | string;
   body: TurnBody;
   attachments?: IChatAttachmentRef[];
   link: ResolvedProjectLink;
@@ -61,8 +61,8 @@ export interface FirstTurnInput {
 export interface FollowUpAppendInput {
   req: AuthenticatedUserRequest;
   target: ChatTarget;
-  userId: Types.ObjectId | string;
-  orgId: Types.ObjectId | string;
+  userId: { toString(): string } | string;
+  orgId: { toString(): string } | string;
   body: TurnBody;
   attachments?: IChatAttachmentRef[];
   gate: TurnGate;
@@ -72,7 +72,7 @@ export interface FollowUpAppendInput {
 
 export interface AppendedTurn {
   conversation: IChatSessionDocument;
-  userRow: IChatSessionMessageDocument;
+  userRow: MessageDto;
   run: TurnRun;
 }
 
@@ -113,8 +113,8 @@ export interface TurnAnswerHooks {
   prepare(row: IMessage, context: TurnAnswerContext): Promise<IMessage>;
   /** Runs in the answer's write: a throw fails the write. */
   stored(
-    row: IChatSessionMessageDocument,
-    context: TurnAnswerContext & { dbSession: ClientSession | null },
+    row: MessageDto,
+    context: TurnAnswerContext & { tx?: Tx },
   ): Promise<void>;
   /**
    * What a run stopped before its answer arrived saves of what streamed (it gets no `prepare`, and

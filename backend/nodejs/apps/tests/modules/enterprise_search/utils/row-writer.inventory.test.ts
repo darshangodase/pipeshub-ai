@@ -6,6 +6,7 @@ import { join, relative, sep } from 'path'
  * Only the row writers write message rows.
  *
  * Every row write must take a change stamp from its session's `rev`, or a reader that asks
+<<<<<<< oss
  * what changed after a `rev` misses it for good. The row writer (`appendMessages`,
  * `updateMessageById`, `setMessageFields`, `retireMessagesById`) does that, and so do the
  * conversation repository's answer-share writes, which the row writer cannot host (it imports
@@ -13,6 +14,19 @@ import { join, relative, sep } from 'path'
  * turn's rows and moves `rev` in the session write its ledger rides on; a direct model write
  * elsewhere would not. This walks the source, because such a write reads as harmless where it is
  * made.
+||||||| ee-base
+ * what changed after a `rev` misses it for good. The row writer (`appendMessages`,
+ * `updateMessageById`, `setMessageFields`, `retireMessagesById`) does that, and so do the
+ * conversation repository's answer-share writes, which the row writer cannot host (it imports
+ * the repository); a direct model write elsewhere would not. This walks the source, because
+ * such a write reads as harmless where it is made.
+=======
+ * what changed after a `rev` misses it for good. The conversation repository's row writer
+ * (`row-writer/`, behind `appendMessages`, `updateMessageById`, `setMessageFields` and
+ * `retireMessagesById` in utils.ts) does that, and so do its answer-share writes; a direct model
+ * write elsewhere would not. This walks the source, because such a write reads as harmless where
+ * it is made.
+>>>>>>> ee-change
  *
  * A write that must not be stamped says so on the line above it, with a reason:
  * `// row-writer-exempt: <why>`.
@@ -21,12 +35,20 @@ import { join, relative, sep } from 'path'
  */
 
 const SRC = join(__dirname, '..', '..', '..', '..', 'src')
+<<<<<<< oss
 const ROW_WRITER = join('modules', 'enterprise_search', 'utils', 'utils.ts')
 const ROW_WRITERS = [
   ROW_WRITER,
   join('libs', 'repositories', 'conversation', 'answer-shares', 'mongo.ts'),
   join('libs', 'repositories', 'agent-harness', 'history-source', 'mongo.ts'),
 ]
+||||||| ee-base
+const ROW_WRITER = join('modules', 'enterprise_search', 'utils', 'utils.ts')
+const ROW_WRITERS = [ROW_WRITER, join('libs', 'repositories', 'conversation', 'answer-shares', 'mongo.ts')]
+=======
+const ROW_WRITER = join('libs', 'repositories', 'conversation', 'row-writer', 'mongo.ts')
+const ROW_WRITERS = [ROW_WRITER, join('libs', 'repositories', 'conversation', 'answer-shares', 'mongo.ts')]
+>>>>>>> ee-change
 
 const WRITE =
   /\bChatSessionMessage\s*\.\s*(?:collection\b|insertMany|insertOne|create|updateOne|updateMany|replaceOne|findOneAndUpdate|findByIdAndUpdate|findOneAndReplace|findOneAndDelete|findByIdAndDelete|deleteOne|deleteMany|bulkWrite)\b|\bnew\s+ChatSessionMessage\s*\(|collection\(\s*['"`]chatSessionMessages['"`]\s*\)/g
@@ -74,7 +96,8 @@ describe('row writer inventory', () => {
     expect(
       offenders,
       'Write message rows through appendMessages, updateMessageById, setMessageFields or retireMessagesById ' +
-        '(utils.ts), or the repository writes listed in ROW_WRITERS, which stamp each row; or mark a write that must stay unstamped with ' +
+        '(utils.ts, through the repository row writer), or the repository writes listed in ROW_WRITERS, which stamp each row; or mark ' +
+        'a write that must stay unstamped with ' +
         '`// row-writer-exempt: <why>` on the line above:\n  ' +
         offenders.join('\n  '),
     ).to.deep.equal([])

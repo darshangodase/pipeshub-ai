@@ -1,4 +1,9 @@
-import mongoose, { ClientSession, Types } from 'mongoose';
+import {
+  createUnitOfWork,
+  unitsAreAtomic,
+} from '../../../../../libs/repositories/doc-store';
+import type { Tx } from '../../../../../libs/repositories/uow';
+import { toDriverId } from '../../../../../libs/repositories/mongo';
 import { isReplicaSet } from '../../../../../libs/utils/replica-set';
 import { IMessage } from '../../../types/conversation.interfaces';
 import { fencedWrite } from './fenced-write';
@@ -10,9 +15,9 @@ import { LeaseHandle } from './run-lease';
  */
 export interface TurnRun {
   readonly lease?: LeaseHandle;
-  readonly requestedBy?: Types.ObjectId;
+  readonly requestedBy?: string;
   /** The `user_query` row this turn answers. */
-  readonly inReplyTo?: Types.ObjectId;
+  readonly inReplyTo?: string;
   /** Set when an agent other than the conversation's own answers this turn; stamped on every row the turn writes. */
   readonly respondingAgentKey?: string;
   /** A regeneration: the id of the answer row this turn writes its new answer over (same `_id`), for those who watch it. */
@@ -34,8 +39,8 @@ export const stampTurnRow = (message: IMessage, run?: TurnRun): IMessage =>
     ? message
     : {
         ...message,
-        ...(run.requestedBy && { requestedBy: run.requestedBy }),
-        ...(run.inReplyTo && { inReplyTo: run.inReplyTo }),
+        ...(run.requestedBy && { requestedBy: toDriverId(run.requestedBy) }),
+        ...(run.inReplyTo && { inReplyTo: toDriverId(run.inReplyTo) }),
         ...(run.lease && { runId: run.lease.runId }),
         ...(run.respondingAgentKey && {
           respondingAgentKey: run.respondingAgentKey,
@@ -47,27 +52,18 @@ export const stampTurnRow = (message: IMessage, run?: TurnRun): IMessage =>
           }),
       };
 
-/** Runs a turn write fenced on the lease, or plainly on `dbSession` when the turn holds none. */
+/** Runs a turn write fenced on the lease, or plainly in `tx` when the turn holds none. */
 export const turnWrite = <T>(
   run: TurnRun | undefined,
-  dbSession: ClientSession | null | undefined,
-  fn: (dbSession: ClientSession | null) => Promise<T>,
-): Promise<T> =>
-  run?.lease ? fencedWrite(run.lease, fn) : fn(dbSession ?? null);
+  tx: Tx | undefined,
+  fn: (tx: Tx | undefined) => Promise<T>,
+): Promise<T> => (run?.lease ? fencedWrite(run.lease, fn) : fn(tx));
 
-/** One short transaction on a replica set, a plain call on a standalone server. */
+/** One short unit of work where units are atomic (a replica set, PostgreSQL), a plain call on a standalone MongoDB. */
 export const inShortTransaction = async <T>(
-  work: (session: ClientSession | null) => Promise<T>,
+  work: (tx: Tx | undefined) => Promise<T>,
 ): Promise<T> => {
-  if (!isReplicaSet()) return work(null);
-  const session = await mongoose.startSession();
-  try {
-    let result: T | undefined;
-    await session.withTransaction(async () => {
-      result = await work(session);
-    });
-    return result as T;
-  } finally {
-    await session.endSession();
-  }
+  const rs = isReplicaSet();
+  if (!unitsAreAtomic(rs)) return work(undefined);
+  return createUnitOfWork(rs).run((tx) => work(tx));
 };

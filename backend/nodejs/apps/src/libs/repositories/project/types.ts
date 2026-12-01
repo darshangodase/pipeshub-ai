@@ -64,6 +64,8 @@ export interface ProjectMemberInput {
 export interface ProjectRepository {
   /** The project if it is not deleted (any organisation: the caller checks the role). */
   getLive(id: string): Promise<ProjectDto | null>;
+  /** The project if it is not deleted and belongs to the organisation. */
+  findLiveInOrg(id: string, orgId: string): Promise<ProjectDto | null>;
   /** The project if it is deleted. */
   getDeleted(id: string): Promise<ProjectDto | null>;
   create(orgId: string, userId: string, input: NewProject): Promise<ProjectDto>;
@@ -152,6 +154,13 @@ export interface ProjectRepository {
     userId: string,
     teamIds: string[],
   ): Promise<string[]>;
+  /** Ids of the organisation's projects that list the person as a member. */
+  listIdsWithMember(orgId: string, userId: string): Promise<string[]>;
+  /** Increments named counters of several projects by id (an edition's access version, say). */
+  incrementFields(
+    ids: readonly string[],
+    inc: Readonly<Record<string, number>>,
+  ): Promise<void>;
   /** Whether some live project of the organisation has a team among its members. */
   orgHasTeamMembers(orgId: string): Promise<boolean>;
   /** Whether the project is live and has no team among its members. */

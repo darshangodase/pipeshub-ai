@@ -1,3 +1,4 @@
+import { isReplicaSet } from '../../utils/replica-set';
 import type { QueryFilter, Types } from 'mongoose';
 import { escapeRegExp } from '../../../utils/escape-regexp';
 import { sessionOf } from '../mongo';
@@ -9,6 +10,7 @@ import type {
   ClaimOptions,
   NewOutboxEvent,
   OutboxEventRow,
+  OutboxInsertStreamOpener,
   OutboxRepository,
   OutboxStatus,
 } from './types';
@@ -42,7 +44,51 @@ async function* orgEventIds(
 
 const DELETE_BATCH = 500;
 
+/** Only that a row was inserted, never the row: the claim reads it, as it would on a tick. */
+const INSERTS = [
+  { $match: { operationType: 'insert' } },
+  { $project: { _id: 1 } },
+];
+
+/**
+ * New outbox rows, from every application instance. A change stream only carries committed writes, so a row written in
+ * a transaction arrives once it can be claimed.
+ */
+export const openOutboxInserts: OutboxInsertStreamOpener = () => {
+  const db = OutboxEvent.db.db;
+  if (!db) throw new Error('MongoDB is not connected');
+  return db.collection(OutboxEvent.collection.collectionName).watch(INSERTS);
+};
+
+/** Sessions already waiting to run their callbacks, so a transaction writing several rows runs each once. */
+const waiting = new WeakMap<object, Array<() => void>>();
+
 export class MongoOutboxRepository implements OutboxRepository {
+  // A standalone server has no change streams (and is one instance anyway).
+  insertStream(): OutboxInsertStreamOpener | undefined {
+    return isReplicaSet() ? openOutboxInserts : undefined;
+  }
+
+  /** With a session the row cannot be claimed until its transaction commits: wait for the session to end. */
+  onceWritten(tx: Tx | undefined, fn: () => void): void {
+    const session = sessionOf(tx);
+    if (!session) {
+      fn();
+      return;
+    }
+    const queued = waiting.get(session);
+    if (queued) {
+      if (!queued.includes(fn)) queued.push(fn);
+      return;
+    }
+    waiting.set(session, [fn]);
+    session.once('ended', () => {
+      const fns = waiting.get(session) ?? [];
+      waiting.delete(session);
+      for (const f of fns) f();
+    });
+  }
+
   async append(event: NewOutboxEvent, tx?: Tx): Promise<void> {
     const session = sessionOf(tx);
     await OutboxEvent.create([event], session ? { session } : {});

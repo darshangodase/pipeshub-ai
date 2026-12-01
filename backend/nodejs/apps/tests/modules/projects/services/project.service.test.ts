@@ -11,6 +11,7 @@ import { matchesFilter } from '../../enterprise_search/controller/chat-test-harn
 import { Users } from '../../../../src/modules/user_management/schema/users.schema';
 import { useConversationExtensions } from '../../../../src/modules/enterprise_search/services/conversation/conversation-extensions';
 import { testAcl } from '../../enterprise_search/helpers/test-extensions';
+import type { SessionReadScope } from '../../../../src/libs/repositories/conversation';
 import {
   BadRequestError,
   ConflictError,
@@ -41,7 +42,16 @@ const OTHER_ORG_ID = new mongoose.Types.ObjectId().toString();
 const OWNER_ID = new mongoose.Types.ObjectId().toString();
 const MEMBER_ID = new mongoose.Types.ObjectId().toString();
 const OUTSIDER_ID = new mongoose.Types.ObjectId().toString();
-const VISIBLE = { $and: [{ userId: new mongoose.Types.ObjectId(OWNER_ID) }] };
+/** The conversations a caller may count: their own. */
+const VISIBLE: SessionReadScope = {
+  orgId: ORG_ID,
+  userId: OWNER_ID,
+  target: { kind: 'any' },
+  owned: true,
+  shared: false,
+  shareRows: false,
+  projectIds: [],
+};
 
 function makeProjectDoc(overrides: Record<string, any> = {}): any {
   const doc: any = {
@@ -79,6 +89,8 @@ function stubAclBumps(): { project: sinon.SinonStub; chat: sinon.SinonStub } {
   };
 }
 const BUMP = { $inc: { aclVersion: 1 } };
+/** An `updateMany` filter that reaches these records by id and nothing else. */
+const byIds = (...ids: string[]) => ({ _id: { $in: ids.map((id) => new mongoose.Types.ObjectId(id)) } });
 
 describe('ProjectService', () => {
   beforeEach(() => useConversationExtensions({ acl: testAcl }));
@@ -485,7 +497,7 @@ describe('ProjectService', () => {
         limit: 20,
         scope: 'mine',
         includeArchived: false,
-        visibleConversations: { $and: [{ orgId: ORG_ID, isDeleted: false, $or: [{ userId: OWNER_ID }] }] },
+        visibleConversations: VISIBLE,
       });
 
       const match = (aggregateStub.firstCall.args[0][0] as any).$match;
@@ -569,7 +581,7 @@ describe('ProjectService', () => {
       expect(bumps.project.called).to.equal(false);
       await ProjectService.update(ORG_ID, OWNER_ID, project._id.toString(), { visibility: 'org' });
       expect(bumps.project.callCount).to.equal(1);
-      expect(bumps.project.firstCall.args).to.deep.equal([{ _id: project._id.toString() }, BUMP]);
+      expect(bumps.project.firstCall.args).to.deep.equal([byIds(project._id.toString()), BUMP]);
       await ProjectService.update(ORG_ID, OWNER_ID, project._id.toString(), { name: 'x' });
       expect(bumps.project.callCount).to.equal(1);
     });
@@ -997,7 +1009,7 @@ describe('ProjectService', () => {
       // The access versions move after the change: the project's chats (read before the delete), then the project.
       expect(chatBump?.args).to.deep.equal([{ _id: { $in: [chatId] } }, BUMP]);
       expect(project.save.calledBefore(bumps.project)).to.equal(true);
-      expect(bumps.project.firstCall.args).to.deep.equal([{ _id: project._id.toString() }, BUMP]);
+      expect(bumps.project.firstCall.args).to.deep.equal([byIds(project._id.toString()), BUMP]);
       expect(project.isDeleted).to.equal(true);
       expect(project.deletedBy?.toString()).to.equal(OWNER_ID);
     });
@@ -1180,7 +1192,7 @@ describe('ProjectService', () => {
         { principalId: MEMBER_ID, role: 'viewer' },
       ]);
       expect(bumps.project.calledOnce).to.equal(true);
-      expect(bumps.project.firstCall.args).to.deep.equal([{ _id: project._id.toString() }, BUMP]);
+      expect(bumps.project.firstCall.args).to.deep.equal([byIds(project._id.toString()), BUMP]);
       expect(project.save.calledBefore(bumps.project)).to.equal(true);
     });
 
@@ -1356,7 +1368,7 @@ describe('ProjectService', () => {
         MEMBER_ID,
       );
       expect(updated.members).to.have.lengthOf(0);
-      expect(bumps.project.firstCall.args).to.deep.equal([{ _id: project._id.toString() }, BUMP]);
+      expect(bumps.project.firstCall.args).to.deep.equal([byIds(project._id.toString()), BUMP]);
     });
 
     it('only removes the team row when principalType="team" is given, leaving a same-id user row intact', async () => {

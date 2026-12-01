@@ -75,6 +75,7 @@ column content.projects.created_at type=timestamp with time zone notnull=true id
 column content.projects.deleted_at type=timestamp with time zone notnull=false identity= generated= default=-
 column content.projects.deleted_by type=content.oid24 notnull=false identity= generated= default=-
 column content.projects.description type=text notnull=false identity= generated= default=-
+column content.projects.ext type=jsonb notnull=true identity= generated= default='{}'::jsonb
 column content.projects.icon type=text notnull=false identity= generated= default=-
 column content.projects.id type=content.oid24 notnull=true identity= generated= default=-
 column content.projects.instructions type=text notnull=false identity= generated= default=-
@@ -101,8 +102,27 @@ column content.prompts.org_id type=text notnull=true identity= generated= defaul
 column content.prompts.title type=text notnull=true identity= generated= default=-
 column content.prompts.updated_at type=timestamp with time zone notnull=true identity= generated= default=-
 column content.prompts.visibility type=text notnull=true identity= generated= default='private'::text
+column conversation.answer_closures.add type=jsonb notnull=false identity= generated= default=-
+column conversation.answer_closures.at type=timestamp with time zone notnull=true identity= generated= default=-
+column conversation.answer_closures.chain type=jsonb notnull=false identity= generated= default=-
+column conversation.answer_closures.digest type=text notnull=true identity= generated= default=-
+column conversation.answer_closures.folded type=jsonb notnull=false identity= generated= default=-
+column conversation.answer_closures.id type=text notnull=true identity= generated= default=-
+column conversation.answer_closures.org_id type=text notnull=true identity= generated= default=-
+column conversation.answer_closures.pub type=jsonb notnull=false identity= generated= default=-
+column conversation.answer_closures.rev type=integer notnull=true identity= generated= default=-
+column conversation.answer_closures.row_id type=text notnull=true identity= generated= default=-
+column conversation.answer_closures.self type=jsonb notnull=false identity= generated= default=-
+column conversation.answer_closures.session_id type=conversation.oid24 notnull=false identity= generated= default=-
+column conversation.answer_closures.shares type=jsonb notnull=false identity= generated= default=-
+column conversation.answer_closures.size type=integer notnull=true identity= generated= default=-
+column conversation.answer_closures.spans type=jsonb notnull=false identity= generated= default=-
+column conversation.answer_closures.ver type=text notnull=true identity= generated= default=-
+column conversation.chat_messages.answer_match_type type=text notnull=false identity= generated= default=-
 column conversation.chat_messages.applied_filters type=jsonb notnull=false identity= generated= default=-
 column conversation.chat_messages.attachments type=jsonb notnull=true identity= generated= default='[]'::jsonb
+column conversation.chat_messages.author_user_id type=conversation.oid24 notnull=false identity= generated= default=-
+column conversation.chat_messages.change_rev type=integer notnull=false identity= generated= default=-
 column conversation.chat_messages.citations type=jsonb notnull=true identity= generated= default='[]'::jsonb
 column conversation.chat_messages.confidence type=text notnull=false identity= generated= default=-
 column conversation.chat_messages.consent type=jsonb notnull=false identity= generated= default=-
@@ -110,10 +130,12 @@ column conversation.chat_messages.consent_to type=jsonb notnull=true identity= g
 column conversation.chat_messages.content type=text notnull=true identity= generated= default=''::text
 column conversation.chat_messages.content_format type=text notnull=false identity= generated= default=-
 column conversation.chat_messages.created_at type=timestamp with time zone notnull=true identity= generated= default=-
+column conversation.chat_messages.ext type=jsonb notnull=true identity= generated= default='{}'::jsonb
 column conversation.chat_messages.feedback type=jsonb notnull=true identity= generated= default='[]'::jsonb
 column conversation.chat_messages.follow_up_questions type=jsonb notnull=true identity= generated= default='[]'::jsonb
 column conversation.chat_messages.harness type=jsonb notnull=false identity= generated= default=-
 column conversation.chat_messages.id type=conversation.oid24 notnull=true identity= generated= default=-
+column conversation.chat_messages.in_reply_to type=conversation.oid24 notnull=false identity= generated= default=-
 column conversation.chat_messages.label type=jsonb notnull=false identity= generated= default=-
 column conversation.chat_messages.label_history type=jsonb notnull=true identity= generated= default='[]'::jsonb
 column conversation.chat_messages.label_ver type=text notnull=false identity= generated= default=-
@@ -125,12 +147,16 @@ column conversation.chat_messages.parts type=jsonb notnull=true identity= genera
 column conversation.chat_messages.provenance type=jsonb notnull=false identity= generated= default=-
 column conversation.chat_messages.reasoning type=jsonb notnull=true identity= generated= default='[]'::jsonb
 column conversation.chat_messages.reference_data type=jsonb notnull=true identity= generated= default='[]'::jsonb
+column conversation.chat_messages.removed_at type=timestamp with time zone notnull=false identity= generated= default=-
+column conversation.chat_messages.removed_by type=conversation.oid24 notnull=false identity= generated= default=-
+column conversation.chat_messages.requested_by type=conversation.oid24 notnull=false identity= generated= default=-
 column conversation.chat_messages.sender_id type=text notnull=false identity= generated= default=-
 column conversation.chat_messages.seq type=integer notnull=true identity= generated= default=-
 column conversation.chat_messages.session_id type=conversation.oid24 notnull=true identity= generated= default=-
 column conversation.chat_messages.share_requests type=jsonb notnull=true identity= generated= default='[]'::jsonb
 column conversation.chat_messages.status type=text notnull=false identity= generated= default=-
 column conversation.chat_messages.tools type=jsonb notnull=true identity= generated= default='[]'::jsonb
+column conversation.chat_messages.unavailable_tools type=jsonb notnull=false identity= generated= default=-
 column conversation.chat_messages.updated_at type=timestamp with time zone notnull=true identity= generated= default=-
 column conversation.chat_session_members.access_level type=text notnull=true identity= generated= default=-
 column conversation.chat_session_members.entry_id type=conversation.oid24 notnull=true identity= generated= default=-
@@ -153,7 +179,9 @@ column conversation.chat_sessions.created_at type=timestamp with time zone notnu
 column conversation.chat_sessions.deleted_at type=bigint notnull=false identity= generated= default=-
 column conversation.chat_sessions.deleted_by type=conversation.oid24 notnull=false identity= generated= default=-
 column conversation.chat_sessions.erasure_requested_at type=bigint notnull=false identity= generated= default=-
+column conversation.chat_sessions.ext type=jsonb notnull=true identity= generated= default='{}'::jsonb
 column conversation.chat_sessions.fail_reason type=text notnull=false identity= generated= default=-
+column conversation.chat_sessions.failed_run_by type=conversation.oid24 notnull=false identity= generated= default=-
 column conversation.chat_sessions.harness_ledger type=jsonb notnull=false identity= generated= default=-
 column conversation.chat_sessions.harness_seen type=jsonb notnull=false identity= generated= default=-
 column conversation.chat_sessions.harness_version type=text notnull=false identity= generated= default=-
@@ -171,7 +199,9 @@ column conversation.chat_sessions.nulls type=text[] notnull=true identity= gener
 column conversation.chat_sessions.org_id type=text notnull=true identity= generated= default=-
 column conversation.chat_sessions.project_id type=conversation.oid24 notnull=false identity= generated= default=-
 column conversation.chat_sessions.project_visibility type=text notnull=false identity= generated= default=-
+column conversation.chat_sessions.project_visible_at type=timestamp with time zone notnull=false identity= generated= default=-
 column conversation.chat_sessions.repository type=jsonb notnull=false identity= generated= default=-
+column conversation.chat_sessions.rev type=integer notnull=true identity= generated= default=0
 column conversation.chat_sessions.session_type type=text notnull=true identity= generated= default='chat'::text
 column conversation.chat_sessions.share_link type=text notnull=false identity= generated= default=-
 column conversation.chat_sessions.status type=text notnull=false identity= generated= default=-
@@ -211,6 +241,10 @@ column conversation.semantic_searches.share_link type=text notnull=false identit
 column conversation.semantic_searches.updated_at type=timestamp with time zone notnull=true identity= generated= default=-
 column conversation.semantic_searches.user_id type=conversation.oid24 notnull=true identity= generated= default=-
 column conversation.semantic_searches.version type=integer notnull=true identity= generated= default=0
+column conversation.session_members.access_level type=text notnull=false identity= generated= default=-
+column conversation.session_members.org_id type=text notnull=false identity= generated= default=-
+column conversation.session_members.session_id type=conversation.oid24 notnull=false identity= generated= default=-
+column conversation.session_members.user_id type=conversation.oid24 notnull=false identity= generated= default=-
 column graph.edges.coll type=text notnull=true identity= generated= default=-
 column graph.edges.doc type=jsonb notnull=true identity= generated= default='{}'::jsonb
 column graph.edges.ekey type=text notnull=true identity= generated= default=''::text
@@ -1446,6 +1480,9 @@ constraint content.prompts org_id_format c def=e0f1eb94c06a8955f0a535ae12b27833
 constraint content.prompts org_id_not_empty c def=86dc6958e5ad13c746af6a127e1321fd
 constraint content.prompts prompts_pkey p def=655795516b9ce4f89b9340bd560bea63
 constraint content.prompts prompts_visibility_check c def=525fe83e109c4bdb816240aea354172a
+constraint conversation.answer_closures answer_closures_pkey p def=655795516b9ce4f89b9340bd560bea63
+constraint conversation.answer_closures org_id_format c def=e0f1eb94c06a8955f0a535ae12b27833
+constraint conversation.answer_closures org_id_not_empty c def=86dc6958e5ad13c746af6a127e1321fd
 constraint conversation.chat_messages chat_messages_message_type_check c def=799651887854c2809022870d3ae8b038
 constraint conversation.chat_messages chat_messages_org_id_id_key u def=5ef3b4120fdd7ab25636c8033ea499e9
 constraint conversation.chat_messages chat_messages_org_id_session_id_fkey f def=e3c271ecf50d61587b5401cb61923caf
@@ -1985,6 +2022,7 @@ extension btree_gin schema=ext owner=pipeshub_owner
 extension pg_trgm schema=ext owner=<bootstrap-superuser>
 extension plpgsql schema=pg_catalog owner=<bootstrap-superuser>
 extension vector schema=ext owner=<bootstrap-superuser>
+func conversation.share_rows(text,text) owner=pipeshub_owner secdef=false leakproof=false volatility=s language=sql config=search_path=pg_catalog, pg_temp body=54d37e738e02e54c0bd176d47f3c958c ext=-
 func graph.blocks_by_name(text,text,text[],jsonb[],boolean,text,integer) owner=pipeshub_vetted_graph secdef=true leakproof=false volatility=s language=plpgsql config=search_path=pg_catalog, graph, pg_temp;standard_conforming_strings=on;plan_cache_mode=force_custom_plan body=9ae98ec8332b6d2fb92c06b85de10b02 ext=-
 func graph.blocks_by_record(text,text[],jsonb[],boolean,text,integer) owner=pipeshub_vetted_graph secdef=true leakproof=false volatility=s language=plpgsql config=search_path=pg_catalog, graph, pg_temp;standard_conforming_strings=on;plan_cache_mode=force_custom_plan body=f93dc1d6ae8f68dbb4802aaadd6b9825 ext=-
 func graph.code_files_by_path(text,text[],jsonb[],boolean,text,integer) owner=pipeshub_vetted_graph secdef=true leakproof=false volatility=s language=plpgsql config=search_path=pg_catalog, graph, pg_temp;standard_conforming_strings=on;plan_cache_mode=force_custom_plan body=03811e4b833c71b572c93e9ab629cfce ext=-
@@ -2150,6 +2188,8 @@ func retrieval.search_sparse(smallint,bigint[],real[],text[],text[],text[],text[
 func retrieval.sweep_purged_collections() owner=pipeshub_vetted_retrieval secdef=true leakproof=false volatility=v language=plpgsql config=search_path=pg_catalog, retrieval, pg_temp;standard_conforming_strings=on body=725126c563fc63490dc1e327c7fce78d ext=-
 func retrieval.vrid_held_elsewhere(text) owner=pipeshub_vetted_retrieval secdef=true leakproof=false volatility=v language=plpgsql config=search_path=pg_catalog, retrieval, pg_temp;standard_conforming_strings=on;plan_cache_mode=force_custom_plan body=5fe07c5cf707ea14417034c8fe0d83e3 ext=-
 func retrieval.vrid_orgs(text[]) owner=pipeshub_vetted_retrieval secdef=true leakproof=false volatility=v language=plpgsql config=search_path=pg_catalog, retrieval, pg_temp;standard_conforming_strings=on;plan_cache_mode=force_custom_plan body=053b81fdd72b9c2dc3be4dde01323756 ext=-
+funcacl conversation.share_rows(text,text) pipeshub_jobs EXECUTE
+funcacl conversation.share_rows(text,text) pipeshub_node EXECUTE
 funcacl graph.blocks_by_name(text,text,text[],jsonb[],boolean,text,integer) pipeshub_connectors EXECUTE
 funcacl graph.blocks_by_name(text,text,text[],jsonb[],boolean,text,integer) pipeshub_indexing EXECUTE
 funcacl graph.blocks_by_name(text,text,text[],jsonb[],boolean,text,integer) pipeshub_query EXECUTE
@@ -2398,6 +2438,8 @@ index content.projects_pkey on content.projects unique=true exclusion=false vali
 index content.prompts_by_creator on content.prompts unique=false exclusion=false valid=true def=49cbd2a782baf0484d2b4d0185cbbfff
 index content.prompts_pkey on content.prompts unique=true exclusion=false valid=true def=e2ebe6c53b5f0f31573cc5d587786889
 index content.prompts_published on content.prompts unique=false exclusion=false valid=true def=8713746d4494bf47a8e3276d6db17c94
+index conversation.answer_closures_by_session on conversation.answer_closures unique=false exclusion=false valid=true def=0aca1ec5081de057000c461033b9f5f4
+index conversation.answer_closures_pkey on conversation.answer_closures unique=true exclusion=false valid=true def=17b9c3238533c1048c91c0854df69a68
 index conversation.chat_messages_attachment_records on conversation.chat_messages unique=false exclusion=false valid=true def=01b37b708aba3bb58471357a463acb69
 index conversation.chat_messages_citation_refs on conversation.chat_messages unique=false exclusion=false valid=true def=3ee5e13215606d780c731bf010a74d63
 index conversation.chat_messages_content_trgm on conversation.chat_messages unique=false exclusion=false valid=true def=c0c702f06a1dc68cb013424aadb66757
@@ -2968,6 +3010,12 @@ policy content.prompts import_all cmd=* permissive=true roles=pipeshub_import us
 policy content.prompts org_erase cmd=* permissive=true roles=pipeshub_owner using=kernel.org_erase_allows(org_id) check=kernel.org_erase_allows(org_id)
 policy content.prompts org_scope cmd=* permissive=true roles=pipeshub_app using=(org_id = NULLIF(current_setting('app.org_id'::text, true), ''::text)) check=(org_id = NULLIF(current_setting('app.org_id'::text, true), ''::text))
 policy content.prompts restore_insert cmd=a permissive=true roles=pipeshub_restore using=- check=kernel.restore_allows(org_id)
+policy conversation.answer_closures backup_read cmd=r permissive=true roles=pipeshub_backup using=true check=-
+policy conversation.answer_closures import_all cmd=* permissive=true roles=pipeshub_import using=true check=true
+policy conversation.answer_closures jobs_all cmd=* permissive=true roles=pipeshub_jobs using=true check=true
+policy conversation.answer_closures org_erase cmd=* permissive=true roles=pipeshub_owner using=kernel.org_erase_allows(org_id) check=kernel.org_erase_allows(org_id)
+policy conversation.answer_closures org_scope cmd=* permissive=true roles=pipeshub_app using=(org_id = NULLIF(current_setting('app.org_id'::text, true), ''::text)) check=(org_id = NULLIF(current_setting('app.org_id'::text, true), ''::text))
+policy conversation.answer_closures restore_insert cmd=a permissive=true roles=pipeshub_restore using=- check=kernel.restore_allows(org_id)
 policy conversation.chat_messages backup_read cmd=r permissive=true roles=pipeshub_backup using=true check=-
 policy conversation.chat_messages import_all cmd=* permissive=true roles=pipeshub_import using=true check=true
 policy conversation.chat_messages jobs_all cmd=* permissive=true roles=pipeshub_jobs using=true check=true
@@ -3653,12 +3701,14 @@ rel content.documents kind=r owner=pipeshub_owner rls=true force=true options=- 
 rel content.project_members kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
 rel content.projects kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
 rel content.prompts kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
+rel conversation.answer_closures kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
 rel conversation.chat_messages kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
 rel conversation.chat_session_members kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
 rel conversation.chat_sessions kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
 rel conversation.citations kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
 rel conversation.semantic_search_members kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
 rel conversation.semantic_searches kind=r owner=pipeshub_owner rls=true force=true options=- ext=-
+rel conversation.session_members kind=v owner=pipeshub_owner rls=false force=false options=security_invoker=true ext=- def=10582eb612788e5ddc2973d5e8110bd1
 rel graph.edges kind=p owner=pipeshub_owner rls=true force=true options=- ext=-
 rel graph.nodes kind=p owner=pipeshub_owner rls=true force=true options=- ext=-
 rel graph.stats_apps kind=r owner=pipeshub_owner rls=true force=true options=autovacuum_analyze_scale_factor=0.02,autovacuum_analyze_threshold=200,autovacuum_vacuum_scale_factor=0.05 ext=-
@@ -3879,6 +3929,20 @@ relacl content.prompts pipeshub_node INSERT grantable=false
 relacl content.prompts pipeshub_node SELECT grantable=false
 relacl content.prompts pipeshub_node UPDATE grantable=false
 relacl content.prompts pipeshub_restore INSERT grantable=false
+relacl conversation.answer_closures pipeshub_backup SELECT grantable=false
+relacl conversation.answer_closures pipeshub_import DELETE grantable=false
+relacl conversation.answer_closures pipeshub_import INSERT grantable=false
+relacl conversation.answer_closures pipeshub_import SELECT grantable=false
+relacl conversation.answer_closures pipeshub_import UPDATE grantable=false
+relacl conversation.answer_closures pipeshub_jobs DELETE grantable=false
+relacl conversation.answer_closures pipeshub_jobs INSERT grantable=false
+relacl conversation.answer_closures pipeshub_jobs SELECT grantable=false
+relacl conversation.answer_closures pipeshub_jobs UPDATE grantable=false
+relacl conversation.answer_closures pipeshub_node DELETE grantable=false
+relacl conversation.answer_closures pipeshub_node INSERT grantable=false
+relacl conversation.answer_closures pipeshub_node SELECT grantable=false
+relacl conversation.answer_closures pipeshub_node UPDATE grantable=false
+relacl conversation.answer_closures pipeshub_restore INSERT grantable=false
 relacl conversation.chat_messages pipeshub_backup SELECT grantable=false
 relacl conversation.chat_messages pipeshub_import DELETE grantable=false
 relacl conversation.chat_messages pipeshub_import INSERT grantable=false
@@ -3963,6 +4027,8 @@ relacl conversation.semantic_searches pipeshub_node INSERT grantable=false
 relacl conversation.semantic_searches pipeshub_node SELECT grantable=false
 relacl conversation.semantic_searches pipeshub_node UPDATE grantable=false
 relacl conversation.semantic_searches pipeshub_restore INSERT grantable=false
+relacl conversation.session_members pipeshub_jobs SELECT grantable=false
+relacl conversation.session_members pipeshub_node SELECT grantable=false
 relacl graph.edges pipeshub_backup SELECT grantable=false
 relacl graph.edges pipeshub_connectors DELETE grantable=false
 relacl graph.edges pipeshub_connectors INSERT grantable=false
@@ -5604,6 +5670,7 @@ trigger content.documents docstore_change_log enabled=O function=platform.docsto
 trigger content.project_members docstore_change_log enabled=O function=platform.docstore_log_change()
 trigger content.projects docstore_change_log enabled=O function=platform.docstore_log_change()
 trigger content.prompts docstore_change_log enabled=O function=platform.docstore_log_change()
+trigger conversation.answer_closures docstore_change_log enabled=O function=platform.docstore_log_change()
 trigger conversation.chat_messages docstore_change_log enabled=O function=platform.docstore_log_change()
 trigger conversation.chat_session_members docstore_change_log enabled=O function=platform.docstore_log_change()
 trigger conversation.chat_sessions docstore_change_log enabled=O function=platform.docstore_log_change()

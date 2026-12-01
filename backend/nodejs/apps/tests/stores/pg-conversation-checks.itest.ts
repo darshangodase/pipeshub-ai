@@ -345,9 +345,11 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
     });
 
     describe('row-level security', () => {
+      // A chat's members are counted through the view the membership checks read, which reads the build's share rows
+      // (the default build's: conversation.chat_session_members) with the caller's row policies.
       const TABLES = [
         'conversation.chat_sessions',
-        'conversation.chat_session_members',
+        'conversation.session_members',
         'conversation.chat_messages',
         'conversation.citations',
         'conversation.semantic_searches',

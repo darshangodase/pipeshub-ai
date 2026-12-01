@@ -6,6 +6,7 @@ import { NotificationConsumer } from '../../../../src/modules/notification/servi
 import { NotificationProducer, EventType } from '../../../../src/modules/notification/service/notification.producer';
 import { NotificationService } from '../../../../src/modules/notification/service/notification.service';
 import { setNotificationRepository } from '../../../../src/libs/repositories/notification';
+import { MongoNotificationRepository } from '../../../../src/libs/repositories/notification/mongo';
 import { getCurrentOrgId, forOrg } from '../../../../src/libs/context/orgContext';
 import {
   configureEnvelope,
@@ -65,8 +66,10 @@ describe('notification/service/notification.signed', () => {
     sinon.stub(RecipientResolver, 'resolveNotificationRecipientUserIds').callsFake(async (_org: unknown, ids: unknown) =>
       (Array.isArray(ids) ? ids : []).map(String),
     );
-    // The consumer stores through insertNew, which skips a row its recipient already has.
+    // The consumer checks each row with the schema (invalidPaths) and stores through insertNew, which skips a row its
+    // recipient already has.
     setNotificationRepository({
+      invalidPaths: (row: never) => new MongoNotificationRepository().invalidPaths(row),
       insertNew: sinon.stub().callsFake(async (docs: Array<Record<string, unknown>>) => {
         for (const doc of docs) stored.push({ org: getCurrentOrgId(), doc: { ...doc, assignedTo: String(doc.assignedTo) } });
         return { inserted: docs.map((d, i) => ({ ...d, _id: `n${i}` })), duplicates: 0, refused: [] };

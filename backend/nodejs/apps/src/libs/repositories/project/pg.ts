@@ -31,6 +31,8 @@ import type {
 import type { Importable, ImportStats, NeutralDoc } from '../import';
 import { writeProjects } from './pg-import';
 import { kernelTx } from '../pg';
+import { extOfNewRow, extOfRead, isExtensionField } from '../extension-fields';
+import { extAfter, NO_EXT_WRITE } from '../pg-ext';
 
 interface Row {
   id: string;
@@ -57,6 +59,8 @@ interface Row {
   last_activity_at: Date;
   metadata: Record<string, unknown> | null;
   version: number;
+  /** The fields a build's schema adds to a project (`extension-fields.ts`). */
+  ext: Record<string, unknown>;
   created_at: Date;
   updated_at: Date;
   members: Array<{
@@ -127,6 +131,7 @@ function dto(r: Row): ProjectDto {
     ['metadata', r.metadata],
   ];
   for (const [key, v] of optional) if (v !== null) o[key] = v;
+  Object.assign(o, extOfRead('project', r.ext));
   return o as unknown as ProjectDto;
 }
 
@@ -177,6 +182,11 @@ export class PgProjectRepository implements ProjectRepository, Importable {
     return this.byId(id, 'live');
   }
 
+  async findLiveInOrg(id: string, orgId: string): Promise<ProjectDto | null> {
+    const project = await this.byId(id, 'live');
+    return project && project.orgId === orgId ? project : null;
+  }
+
   async getDeleted(id: string): Promise<ProjectDto | null> {
     return this.byId(id, 'deleted');
   }
@@ -205,8 +215,8 @@ export class PgProjectRepository implements ProjectRepository, Importable {
       const now = touchedAt();
       await k.query(
         `/* pipeshub:content.project_create */ INSERT INTO content.projects
-           (org_id, id, user_id, name, description, icon, color, instructions, knowledge_scope, applied_filters, tools, last_activity_at, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $12, $12)`,
+           (org_id, id, user_id, name, description, icon, color, instructions, knowledge_scope, applied_filters, tools, last_activity_at, created_at, updated_at, ext)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $12, $12, $13::jsonb)`,
         [
           k.orgId,
           id,
@@ -220,6 +230,10 @@ export class PgProjectRepository implements ProjectRepository, Importable {
           JSON.stringify(shape(i.appliedFilters, filterNode)),
           i.tools,
           now,
+          // The schema's initial values of a build's own fields, as the document store gives a new document its defaults.
+          JSON.stringify(
+            extOfNewRow('project', i as unknown as Record<string, unknown>),
+          ),
         ],
       );
       return (await load(k, id)) as ProjectDto;
@@ -286,9 +300,16 @@ export class PgProjectRepository implements ProjectRepository, Importable {
       if (!(await lockLive(k, oid))) return null;
       const p = new Params();
       const sets: string[] = [];
+      const ext = NO_EXT_WRITE();
       for (const [key, v] of Object.entries(
         stripNul(patch, 'project', 'patch'),
       )) {
+        // A field a build's schema adds is kept in `ext`; set to undefined, it is removed, as the document store does.
+        if (isExtensionField('project', key)) {
+          if (v === undefined) ext.unset.push(key);
+          else ext.set.push([key, v]);
+          continue;
+        }
         switch (key) {
           case 'name':
             sets.push(`name = ${p.add(v ?? '')}`);
@@ -338,6 +359,8 @@ export class PgProjectRepository implements ProjectRepository, Importable {
             );
         }
       }
+      const extSql = extAfter('ext', ext, p);
+      if (extSql !== undefined) sets.push(`ext = ${extSql}`);
       sets.push(`updated_at = ${p.add(touchedAt())}`);
       await k.query(
         fill(
@@ -581,6 +604,52 @@ export class PgProjectRepository implements ProjectRepository, Importable {
         [k.orgId, oid, me, pinned, clearLegacyPin, touchedAt()],
       );
       return load(k, oid);
+    });
+  }
+
+  async listIdsWithMember(orgId: string, userId: string): Promise<string[]> {
+    const me = oidOf(userId);
+    if (!me) return [];
+    return inUnit(undefined, { write: false }, async (k) => {
+      assertOrg(k, orgId);
+      const { rows } = await k.query<{ id: string }>(
+        `/* pipeshub:content.project_ids_with_member */ SELECT DISTINCT m.project_id AS id FROM content.project_members m
+           WHERE m.org_id = $1 AND m.principal_type = 'user' AND m.principal_id = $2::text`,
+        [k.orgId, me],
+      );
+      return rows.map((r) => r.id);
+    });
+  }
+
+  /** Increments fields a build's schema adds (in `ext`), as `$inc` does; a field no build registered is refused. */
+  async incrementFields(
+    ids: readonly string[],
+    inc: Readonly<Record<string, number>>,
+  ): Promise<void> {
+    const fields = Object.keys(inc);
+    if (ids.length === 0 || fields.length === 0) return;
+    const unknown = fields.filter((f) => !isExtensionField('project', f));
+    if (unknown.length > 0)
+      throw new Error(
+        `Project fields ${unknown.join(', ')} are not kept on the PostgreSQL document store`,
+      );
+    const targets = ids.map((id) => oidOf(id) ?? '');
+    await inUnit(undefined, { write: true }, async (k) => {
+      const p = new Params();
+      p.add(k.orgId); // $1
+      const ext = NO_EXT_WRITE();
+      for (const f of fields) ext.inc.push([f, inc[f] as number]);
+      await k.query(
+        fill(
+          `/* pipeshub:content.project_increment */ UPDATE content.projects SET ext = @{E}, updated_at = @{T} WHERE org_id = $1 AND id = ANY(@{I}::text[])`,
+          {
+            E: extAfter('ext', ext, p) as string,
+            T: p.add(touchedAt()),
+            I: p.add(targets),
+          },
+        ),
+        p.values,
+      );
     });
   }
 

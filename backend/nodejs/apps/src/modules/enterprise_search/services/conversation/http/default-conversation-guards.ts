@@ -1,5 +1,4 @@
 import { NextFunction, RequestHandler, Response } from 'express';
-import { QueryFilter, Types } from 'mongoose';
 import { UnauthorizedError } from '../../../../../libs/errors/http.errors';
 import { AuthenticatedUserRequest } from '../../../../../libs/middlewares/types';
 import { callerIdentityOf } from '../../../../../libs/types/caller-identity';
@@ -14,10 +13,11 @@ import { toCanonical } from '../../../../authz/domain/role-mapper';
 import { AccessPath, ProjectFacts } from '../../../../authz/domain/types';
 import { projectFactsOf } from '../../../../authz/loaders/project.loader';
 import { IProjectAccessPort } from '../../../../authz/ports/project-access.port';
-import { Project } from '../../../../projects/schema/project.schema';
-import { EXCLUDE_AGENT, ONLY_AGENT } from '../../../constants/constants';
-import { ChatSession } from '../../../schema/chat.session.schema';
-import { IChatSession } from '../../../types/conversation.interfaces';
+import {
+  getConversationRepository,
+  type SessionReadScope,
+} from '../../../../../libs/repositories/conversation';
+import { getProjectRepository } from '../../../../../libs/repositories/project';
 import { ConversationNotFoundError } from '../domain/errors';
 import { Caller, ConversationOperation, GrantedRole } from '../domain/types';
 import { ScopedSession } from '../scoped-session';
@@ -54,10 +54,6 @@ const INITIATOR_OPERATIONS: Readonly<
     'linkProject',
   ]),
 };
-const SCOPED_FIELDS =
-  'orgId userId isDeleted isShared sharedWith projectId projectVisibility initiator isArchived agentKey';
-
-type SessionFilter = QueryFilter<IChatSession>;
 
 export interface DefaultConversationGuardsDeps {
   projects: IProjectAccessPort;
@@ -68,12 +64,12 @@ export interface DefaultConversationGuardsDeps {
   teamIdsOf?: (req: AuthenticatedUserRequest) => Promise<string[]>;
 }
 
-const oid = (id: string): Types.ObjectId => new Types.ObjectId(id);
-
 const idString = (value: unknown): string | undefined => {
   if (value === null || value === undefined) return undefined;
   const text =
-    typeof value === 'string' ? value : (value as Types.ObjectId).toString();
+    typeof value === 'string'
+      ? value
+      : (value as { toString(): string }).toString();
   return text.length > 0 ? text : undefined;
 };
 
@@ -119,7 +115,7 @@ export class DefaultConversationGuards implements IConversationGuards {
           : [];
         const caller: Caller = { ...base, teamIds: [] };
         const target = { kind, agentKey: req.params.agentKey };
-        const listFilter = readFilter(caller, target, {
+        const listScope = readScope(caller, target, {
           accessibleProjectIds,
           includeOwned,
           includeShared,
@@ -127,8 +123,8 @@ export class DefaultConversationGuards implements IConversationGuards {
             options.shareRows !== 'never' &&
             options.shareRows !== 'extendedOnly',
         });
-        const sharedListFilter = options.sharedWithMeList
-          ? readFilter(caller, target, {
+        const sharedListScope = options.sharedWithMeList
+          ? readScope(caller, target, {
               accessibleProjectIds: [],
               includeOwned: false,
               includeShared: true,
@@ -137,8 +133,8 @@ export class DefaultConversationGuards implements IConversationGuards {
           : undefined;
         setConversationContext(req, {
           caller,
-          listFilter,
-          sharedListFilter,
+          listScope,
+          sharedListScope,
           accessibleProjectIds,
         });
       }),
@@ -189,14 +185,12 @@ export class DefaultConversationGuards implements IConversationGuards {
     if (kind === 'agent' && (agentKey ?? '') === '') {
       throw new ConversationNotFoundError();
     }
-    const session = await ChatSession.findOne({
-      _id: id,
-      orgId,
-      isDeleted: false,
-      ...(kind === 'chat' ? EXCLUDE_AGENT : { ...ONLY_AGENT, agentKey }),
-    })
-      .select(SCOPED_FIELDS)
-      .lean<ScopedSession>();
+    const session: ScopedSession | null =
+      await getConversationRepository().findAccessFields(
+        id,
+        orgId,
+        kind === 'chat' ? { kind: 'chat' } : { kind: 'agent', agentKey },
+      );
     if (!session) {
       throw new ConversationNotFoundError();
     }
@@ -248,11 +242,10 @@ export class DefaultConversationGuards implements IConversationGuards {
     if (!session.projectId) {
       return null;
     }
-    const project = await Project.findOne({
-      _id: session.projectId.toString(),
-      orgId: session.orgId.toString(),
-      isDeleted: false,
-    }).lean();
+    const project = await getProjectRepository().findLiveInOrg(
+      session.projectId.toString(),
+      session.orgId.toString(),
+    );
     return project ? projectFactsOf(project) : null;
   }
 
@@ -319,66 +312,32 @@ export function accessPaths(
   return paths.filter((p) => p.role !== 'none');
 }
 
-const NO_MATCH: SessionFilter = { $and: [{ _id: { $in: [] } }] };
-
-interface ReadFilterOptions {
+interface ReadScopeOptions {
   accessibleProjectIds: readonly string[];
   includeOwned: boolean;
   includeShared: boolean;
   includeShareRows: boolean;
 }
 
-/** Always `{ $and: [clause] }` so a caller appending conditions cannot overwrite the access `$or`. */
-export function readFilter(
+/** The sessions the caller may list: their own, those a share row names them in, and those shared to their projects. */
+export function readScope(
   caller: Caller,
   target: { kind: ListKind; agentKey?: string },
-  o: ReadFilterOptions,
-): SessionFilter {
-  const branches: Record<string, unknown>[] = [];
-  if (o.includeOwned) {
-    branches.push({ userId: oid(caller.userId) });
-  }
-  if (o.includeShared) {
-    if (o.includeShareRows) {
-      branches.push({
-        isShared: true,
-        sharedWith: { $elemMatch: { userId: oid(caller.userId) } },
-      });
-    }
-    if (o.accessibleProjectIds.length > 0) {
-      branches.push({
-        projectVisibility: 'project',
-        projectId: { $in: o.accessibleProjectIds.map(oid) },
-      });
-    }
-  }
-  if (branches.length === 0) {
-    return NO_MATCH;
-  }
-  return {
-    $and: [
-      {
-        orgId: oid(caller.orgId),
-        isDeleted: false,
-        ...kindClause(target),
-        $or: branches,
-      },
-    ],
-  };
-}
-
-function kindClause(target: {
-  kind: ListKind;
-  agentKey?: string;
-}): Record<string, unknown> {
-  if (target.kind === 'any') {
-    return {};
-  }
-  if (target.kind === 'chat') {
-    return { ...EXCLUDE_AGENT };
-  }
-  if (target.agentKey === undefined || target.agentKey === '') {
+  o: ReadScopeOptions,
+): SessionReadScope {
+  if (target.kind === 'agent' && (target.agentKey ?? '') === '') {
     throw new Error('An agent filter needs an agentKey');
   }
-  return { ...ONLY_AGENT, agentKey: target.agentKey };
+  return {
+    orgId: caller.orgId,
+    userId: caller.userId,
+    target:
+      target.kind === 'agent'
+        ? { kind: 'agent', agentKey: target.agentKey }
+        : { kind: target.kind },
+    owned: o.includeOwned,
+    shared: o.includeShared,
+    shareRows: o.includeShareRows,
+    projectIds: o.accessibleProjectIds,
+  };
 }

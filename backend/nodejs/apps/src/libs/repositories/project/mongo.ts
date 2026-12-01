@@ -44,9 +44,41 @@ function memberClauses(
   return clauses;
 }
 
+/**
+ * The `$or` shared by the project list and `listAccessibleIds`, so both match exactly the projects where
+ * `projectRole` is not 'none'. Callers add the org and `isDeleted` conditions.
+ */
+export function projectAccessFilter(
+  userId: string,
+  teamIds: readonly string[],
+  scope: 'mine' | 'shared' | 'all',
+): QueryFilter<IProjectDocument>[] {
+  const userObjId = new Types.ObjectId(userId);
+  const clauses: QueryFilter<IProjectDocument>[] = [];
+  if (scope === 'mine' || scope === 'all') {
+    clauses.push({ userId: userObjId });
+  }
+  if (scope === 'shared' || scope === 'all') {
+    clauses.push(...memberClauses(userObjId, [...teamIds]));
+  }
+  if (scope === 'all') {
+    clauses.push({ visibility: 'org' });
+  }
+  return clauses;
+}
+
 export class MongoProjectRepository implements ProjectRepository {
   async getLive(id: string): Promise<ProjectDto | null> {
     const row = await Project.findOne({ _id: id, isDeleted: false });
+    return row ? dto(row) : null;
+  }
+
+  async findLiveInOrg(id: string, orgId: string): Promise<ProjectDto | null> {
+    const row = await Project.findOne({
+      _id: id,
+      orgId,
+      isDeleted: false,
+    }).lean();
     return row ? dto(row) : null;
   }
 
@@ -85,21 +117,10 @@ export class MongoProjectRepository implements ProjectRepository {
   ): Promise<{ rows: ProjectDto[]; total: number }> {
     const orgObjId = new Types.ObjectId(orgId);
     const userObjId = new Types.ObjectId(userId);
-    const scopeOr: QueryFilter<IProjectDocument>[] = [];
-    if (q.scope === 'mine' || q.scope === 'all') {
-      scopeOr.push({ userId: userObjId });
-    }
-    if (q.scope === 'shared' || q.scope === 'all') {
-      scopeOr.push(...memberClauses(userObjId, q.teamIds));
-    }
-    if (q.scope === 'all') {
-      scopeOr.push({ visibility: 'org' });
-    }
-
     const filter: QueryFilter<IProjectDocument> = {
       orgId: orgObjId,
       isDeleted: false,
-      $or: scopeOr,
+      $or: projectAccessFilter(userId, q.teamIds, q.scope),
     };
     if (q.isArchived !== undefined) {
       // Compare rather than assign so no request-derived value reaches the query.
@@ -367,21 +388,45 @@ export class MongoProjectRepository implements ProjectRepository {
     userId: string,
     teamIds: string[],
   ): Promise<string[]> {
-    const orgObjId = new Types.ObjectId(orgId);
-    const userObjId = new Types.ObjectId(userId);
     const rows = await Project.find(
       {
-        orgId: orgObjId,
+        orgId: new Types.ObjectId(orgId),
         isDeleted: false,
-        $or: [
-          { userId: userObjId },
-          ...memberClauses(userObjId, teamIds),
-          { visibility: 'org' },
-        ],
+        $or: projectAccessFilter(userId, teamIds, 'all'),
       },
       { _id: 1 },
     ).lean();
     return rows.map((p) => String(p._id));
+  }
+
+  async listIdsWithMember(orgId: string, userId: string): Promise<string[]> {
+    const rows = await Project.find(
+      {
+        orgId: new Types.ObjectId(orgId),
+        // `principalId` is Mixed (a team's id is a string), so a user's id is not cast for us.
+        members: {
+          $elemMatch: {
+            principalType: 'user',
+            principalId: new Types.ObjectId(userId),
+          },
+        },
+      },
+      { _id: 1 },
+    )
+      .lean()
+      .exec();
+    return rows.map((p) => String(p._id));
+  }
+
+  async incrementFields(
+    ids: readonly string[],
+    inc: Readonly<Record<string, number>>,
+  ): Promise<void> {
+    if (ids.length === 0 || Object.keys(inc).length === 0) return;
+    await Project.updateMany(
+      { _id: { $in: ids.map((id) => new Types.ObjectId(id)) } },
+      { $inc: { ...inc } },
+    ).exec();
   }
 
   async orgHasTeamMembers(orgId: string): Promise<boolean> {

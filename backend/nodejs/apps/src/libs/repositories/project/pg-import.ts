@@ -1,5 +1,6 @@
 /** Documents of the `projects` collection as rows of `content.projects` and `content.project_members` (one row per `members[]` entry, `pos` = array index). */
 import type { Tx as KernelTx } from '../../db';
+import { extOfCopy } from '../extension-fields';
 import {
   ImportStats,
   NeutralDoc,
@@ -73,6 +74,7 @@ export function importProjectDocs(docs: NeutralDoc[]): {
           : d.createdAt,
       metadata: d.metadata ?? null,
       version: typeof d.__v === 'number' ? d.__v : 0,
+      ext: extOfCopy('project', d),
       created_at: d.createdAt,
       updated_at: d.updatedAt ?? d.createdAt,
     });

@@ -1,6 +1,6 @@
 /** Stands in for an ACL-version extension, so a test can see where the code applies it. */
 export const testAcl = {
-  versionBump: () => ({ $inc: { aclVersion: 1 } }),
+  versionBump: () => ({ inc: { aclVersion: 1 } }),
   bumpDocument: (doc: object) => {
     const d = doc as { aclVersion?: number | null }
     d.aclVersion = (d.aclVersion ?? 0) + 1

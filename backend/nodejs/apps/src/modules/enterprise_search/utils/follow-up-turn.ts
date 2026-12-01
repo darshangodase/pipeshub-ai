@@ -1,6 +1,8 @@
 import type { TurnLabel } from '../../agent-harness/domain/turn-labels';
 import { historyLabel } from '../../../libs/repositories/agent-harness/history-source/mongo';
-import mongoose, { Types } from 'mongoose';
+import { getConversationRepository } from '../../../libs/repositories/conversation';
+import { isValidId } from '../../../libs/repositories/ids';
+import { toDriverId } from '../../../libs/repositories/mongo';
 import {
   AuthenticatedServiceRequest,
   AuthenticatedUserRequest,
@@ -9,16 +11,11 @@ import {
   BadRequestError,
   NotFoundError,
 } from '../../../libs/errors/http.errors';
-import {
-  CONVERSATION_STATUS,
-  EXCLUDE_AGENT,
-  ONLY_AGENT,
-} from '../constants/constants';
-import { ChatSession } from '../schema/chat.session.schema';
+import { CONVERSATION_STATUS } from '../constants/constants';
 import {
   IAIModel,
   IChatAttachmentRef,
-  IChatSessionMessageDocument,
+  IChatSessionDocument,
   IMessage,
 } from '../types/conversation.interfaces';
 import { AppConfig } from '../../tokens_manager/config/config';
@@ -71,13 +68,13 @@ export interface FollowUpBody extends Partial<IAIModel>, TurnBody {
 /** The user and org a turn runs as: the session user, or the scoped token's subject on an internal route. */
 export function turnCallerOf(
   req: AuthenticatedUserRequest | AuthenticatedServiceRequest,
-): { userId: Types.ObjectId; orgId: Types.ObjectId } {
+): { userId: string; orgId: string } {
   const caller = (
     'user' in req
       ? // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc needs it: with Express's own `user` type, `in` does not narrow req
         (req as AuthenticatedUserRequest).user
       : (req as AuthenticatedServiceRequest).tokenPayload
-  ) as { userId?: Types.ObjectId; orgId?: Types.ObjectId } | undefined;
+  ) as { userId?: string; orgId?: string } | undefined;
   if (!caller?.userId) {
     throw new BadRequestError('User ID is required');
   }
@@ -88,11 +85,9 @@ export function turnCallerOf(
 }
 
 const objectIdOf = (
-  value: Types.ObjectId | string,
-): Types.ObjectId | undefined =>
-  Types.ObjectId.isValid(String(value))
-    ? new Types.ObjectId(String(value))
-    : undefined;
+  value: { toString(): string } | string,
+): ReturnType<typeof toDriverId> | undefined =>
+  isValidId(String(value)) ? toDriverId(String(value)) : undefined;
 
 /** Appends the caller's `user_query` to an existing conversation and moves the session to `Inprogress`, as one write. */
 export async function appendPlainFollowUp(
@@ -101,18 +96,17 @@ export async function appendPlainFollowUp(
   const { req, target } = input;
   const body = input.body as FollowUpBody;
   const grant = conversationGrantOf(req);
-  const orgId = new mongoose.Types.ObjectId(String(input.orgId));
-  const conversation = await ChatSession.findOne({
-    _id: grant.session._id,
-    orgId,
-    isDeleted: false,
+  const found = await getConversationRepository().findSession({
+    id: String(grant.session._id),
+    orgId: String(input.orgId),
     ...(target.kind === 'agent'
-      ? { agentKey: target.agentKey, ...ONLY_AGENT }
-      : EXCLUDE_AGENT),
+      ? { kind: { kind: 'agent' }, agentKey: target.agentKey }
+      : { kind: { kind: 'chat' } }),
   });
-  if (!conversation) {
+  if (!found) {
     throw new NotFoundError('Conversation not found');
   }
+  const conversation = found as unknown as IChatSessionDocument;
 
   conversation.status = CONVERSATION_STATUS.INPROGRESS;
   conversation.failReason = undefined;
@@ -135,26 +129,25 @@ export async function appendPlainFollowUp(
     lastActivityAt: now,
     modelInfo: body as IAIModel,
   };
-  const userRow = await inShortTransaction(
-    async (dbSession): Promise<IChatSessionMessageDocument> => {
-      const [row] = await appendMessages(
-        conversation._id,
-        conversation.orgId,
-        [userMessage],
-        dbSession,
-      );
-      if (
-        !(await patchTurnSession(conversation, sessionPatch, {}, dbSession))
-      ) {
-        throw new NotFoundError('Conversation not found');
-      }
-      return row as IChatSessionMessageDocument;
-    },
-  );
+  const userRow = await inShortTransaction(async (tx) => {
+    const [row] = await appendMessages(
+      conversation._id,
+      conversation.orgId,
+      [userMessage],
+      tx,
+    );
+    if (!row || !(await patchTurnSession(conversation, sessionPatch, {}, tx))) {
+      throw new NotFoundError('Conversation not found');
+    }
+    return row;
+  });
   return {
     conversation,
     userRow,
-    run: { requestedBy: authorUserId, inReplyTo: userRow._id },
+    run: {
+      ...(authorUserId && { requestedBy: String(authorUserId) }),
+      inReplyTo: userRow._id,
+    },
   };
 }
 
@@ -166,7 +159,7 @@ export async function appendPlainFollowUp(
 export const ownerProjectOptions = (
   req: AuthenticatedUserRequest | undefined,
   deps: ConversationTurnDeps,
-  conversationId: mongoose.Types.ObjectId,
+  conversationId: { toString(): string } | string,
 ): Parameters<typeof loadProjectForSession>[3] =>
   req && deps.appConfig
     ? { caller: projectCallerFromRequest(req, deps.appConfig), conversationId }

@@ -41,7 +41,8 @@ const uri = process.env.PCC_MONGO_URI;
     await OutboxEvent.deleteMany(redeliveries);
     sinon
       .stub(RecipientResolver, 'resolveNotificationRecipientUserIds')
-      .callsFake(async (_org, ids) => ((ids as string[] | undefined) ?? []).map((id) => new Types.ObjectId(id)) as never);
+      // As the resolver returns them: ids as strings.
+      .callsFake(async (_org, ids) => ((ids as unknown[] | undefined) ?? []).map((id) => String(id)));
     const logger = { info: sinon.stub(), error: sinon.stub(), warn: sinon.stub(), debug: sinon.stub() };
     const broker = {
       isConnected: () => true,

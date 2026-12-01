@@ -87,6 +87,12 @@ function stamped(row: NewNotification, now: Date): NewNotification {
 }
 
 export class MongoNotificationRepository implements NotificationRepository {
+  invalidPaths(row: NewNotification): string[] {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- a synchronous schema check, without middleware
+    const invalid = new Notifications(row).validateSync();
+    return invalid ? Object.keys(invalid.errors) : [];
+  }
+
   async insert(row: NewNotification): Promise<NotificationRow> {
     const doc = prepareNotification(row);
     // a row with no time and no id of its own is stored exactly as it always was (one with an id is idempotent by it, in insertMany): the schema stamps both times

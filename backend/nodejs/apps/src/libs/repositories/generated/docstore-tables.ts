@@ -77,7 +77,7 @@ export interface ContentProjects {
   version: Generated<number>;
   created_at: Date;
   updated_at: Date;
-  deleted_at: Date | null;
+  ext: Generated<unknown>;
 }
 
 export interface ContentPrompts {
@@ -89,6 +89,25 @@ export interface ContentPrompts {
   visibility: Generated<string>;
   created_at: Date;
   updated_at: Date;
+}
+
+export interface ConversationAnswerClosures {
+  org_id: string;
+  id: string;
+  session_id: string | null;
+  row_id: string;
+  ver: string;
+  rev: number;
+  self: unknown;
+  add: unknown;
+  chain: unknown;
+  folded: unknown;
+  size: number;
+  spans: unknown;
+  pub: unknown;
+  shares: unknown;
+  digest: string;
+  at: Date;
 }
 
 export interface ConversationChatMessages {
@@ -123,6 +142,17 @@ export interface ConversationChatMessages {
   consent: unknown;
   consent_to: Generated<unknown>;
   share_requests: Generated<unknown>;
+  change_rev: number | null;
+  removed_at: Date | null;
+  removed_by: string | null;
+  author_user_id: string | null;
+  requested_by: string | null;
+  in_reply_to: string | null;
+  run_id: string | null;
+  answer_match_type: string | null;
+  error_code: string | null;
+  unavailable_tools: unknown;
+  ext: Generated<unknown>;
 }
 
 export interface ConversationChatSessionMembers {
@@ -174,8 +204,10 @@ export interface ConversationChatSessions {
   coding_engine_pin: string | null;
   repository: unknown;
   harness_seen: unknown;
-  deleted_at: string | null;
-  access_revoked_at: string | null;
+  rev: Generated<number>;
+  failed_run_by: string | null;
+  project_visible_at: Date | null;
+  ext: Generated<unknown>;
 }
 
 export interface ConversationCitations {
@@ -704,6 +736,7 @@ export interface DB {
   'content.project_members': ContentProjectMembers;
   'content.projects': ContentProjects;
   'content.prompts': ContentPrompts;
+  'conversation.answer_closures': ConversationAnswerClosures;
   'conversation.chat_messages': ConversationChatMessages;
   'conversation.chat_session_members': ConversationChatSessionMembers;
   'conversation.chat_sessions': ConversationChatSessions;

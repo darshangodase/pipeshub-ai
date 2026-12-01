@@ -137,11 +137,11 @@ import { harnessRedisProvider } from '../../agent-harness/adapters/redis/harness
 import { configurationCipher } from '../../agent-harness/adapters/configuration/encrypted-config-document-store';
 import { ProjectServiceAccessAdapter } from '../../projects/services/project-access.adapter';
 import { resolveCallerTeamIds } from '../../projects/utils/team-membership';
-import { MongoUserDirectory } from '../../user_management/services/user-directory.service';
+import { UserDirectory } from '../../user_management/services/user-directory.service';
 import { CONVERSATION_TYPES } from '../services/conversation/conversation.types';
 import { IConversationGuards } from '../services/conversation/http/conversation-guards';
 import { DefaultConversationGuards } from '../services/conversation/http/default-conversation-guards';
-import { MongoConversationHistory } from '../services/conversation/persistence/message-history';
+import { ConversationHistory } from '../services/conversation/persistence/message-history';
 import { ConversationTurnDeps } from '../services/conversation/turn/turn-deps';
 import { configureVisibility } from '../services/conversation/privacy/visibility';
 
@@ -231,8 +231,8 @@ export class EnterpriseSearchAgentContainer {
       container
         .bind<ConversationTurnDeps>(CONVERSATION_TYPES.ConversationTurnDeps)
         .toConstantValue({
-          feed: new MongoConversationHistory(),
-          users: new MongoUserDirectory(),
+          feed: new ConversationHistory(),
+          users: new UserDirectory(),
           appConfig,
         });
       // The Redis the workers stream token deltas to (REPORT 6.2.4); only

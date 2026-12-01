@@ -39,7 +39,10 @@ import type {
   UserRole,
   UserRoleSnapshot,
   UserWithGroupsDto,
+  PersonFields,
+  PersonRow,
 } from './types';
+import { escapeRegExp } from '../../../utils/escape-regexp';
 import { kernelTx } from '../pg';
 import type { Importable, ImportStats, NeutralDoc } from '../import';
 import { importUserDocs } from './pg-import';
@@ -73,6 +76,32 @@ interface UserRow {
 
 const COLS = `u.id, u.org_id, u.slug, u.full_name, u.first_name, u.last_name, u.middle_name, u.email, u.mobile, u.has_logged_in, u.designation, u.kind,
   u.description, u.is_disabled, u.restore_op_id, u.role, u.address, u.is_deleted, u.deleted_by, u.deleted_at, u.purge, u.version, u.created_at, u.updated_at`;
+
+/** The org's active human members matching a search (`@{MATCH}`), by full name in byte order, as MongoDB sorts. */
+const SEARCH_PEOPLE = `/* pipeshub:identity.user_search_people */ SELECT @{COLS} FROM identity.users u
+  WHERE u.org_id = $1 AND NOT u.is_deleted AND NOT u.is_disabled AND u.kind = 'human' AND @{MATCH}
+  ORDER BY u.full_name COLLATE "C" ASC NULLS FIRST, u.id ASC LIMIT @{LIM}`;
+
+/** The org's first active human members who have joined and have a name, by full name in byte order. */
+const LIST_PEOPLE = `/* pipeshub:identity.user_list_people_joined */ SELECT @{COLS} FROM identity.users u
+  WHERE u.org_id = $1 AND NOT u.is_deleted AND NOT u.is_disabled AND u.kind = 'human'
+    AND u.has_logged_in AND u.full_name > '' AND NOT (u.id = ANY($2::text[]))
+  ORDER BY u.full_name COLLATE "C" ASC, u.id ASC LIMIT $3`;
+
+/** What a people picker read names, by its `PersonFields`. */
+const PERSON_PICK: Record<PersonFields, Array<keyof UserDto>> = {
+  names: ['fullName', 'firstName', 'lastName'],
+  namesAndEmail: ['fullName', 'firstName', 'lastName', 'email'],
+  directory: [
+    'fullName',
+    'firstName',
+    'middleName',
+    'lastName',
+    'email',
+    'kind',
+    'isDisabled',
+  ],
+};
 
 function dto(r: UserRow): UserDto {
   const o: Record<string, unknown> = {
@@ -465,6 +494,82 @@ export class PgUserRepository implements UserRepository, Importable {
             [list],
           )
         ).map(dto);
+  }
+
+  async listPeopleByIds(
+    orgId: string,
+    ids: readonly string[],
+    fields: PersonFields,
+  ): Promise<PersonRow[]> {
+    const list = oidsOf([...ids]);
+    if (list.length === 0) return [];
+    return (
+      await this.rowsOf(
+        '/* pipeshub:identity.user_list_people */ SELECT @{COLS} FROM identity.users u WHERE u.org_id = $1 AND NOT u.is_deleted AND u.id = ANY($2::text[])',
+        orgId,
+        [list],
+      )
+    ).map((r) => pick(r, PERSON_PICK[fields]) as unknown as PersonRow);
+  }
+
+  async searchPeople(
+    orgId: string,
+    tokens: readonly string[],
+    rank: 0 | 1 | 2,
+    exceptIds: readonly string[],
+    limit: number,
+  ): Promise<PersonRow[]> {
+    if (tokens.length === 0 || limit <= 0) return [];
+    const p = new Params();
+    p.add(orgId); // $1, replaced by the unit's org below
+    const prefix = (t: string): string => p.add(`${likeEscape(t)}%`);
+    const word = (lead: string, t: string): string =>
+      p.add(`${lead}${escapeRegExp(t)}`);
+    // Every token starts some name part, a word of the full name, or the email.
+    const every = tokens.map((t) => {
+      const pre = prefix(t);
+      return `(u.first_name ILIKE ${pre} OR u.middle_name ILIKE ${pre} OR u.last_name ILIKE ${pre} OR u.email ILIKE ${pre}
+        OR u.full_name ~* ${word('(^|\\s)', t)})`;
+    });
+    const first = tokens[0] as string;
+    const tierSql: string[] = [];
+    if (rank === 0) {
+      const pre = prefix(first);
+      tierSql.push(`(u.first_name ILIKE ${pre} OR u.full_name ILIKE ${pre})`);
+    } else if (rank === 1) {
+      const pre = prefix(first);
+      tierSql.push(
+        `(u.middle_name ILIKE ${pre} OR u.last_name ILIKE ${pre} OR u.full_name ~* ${word('\\s', first)})`,
+      );
+    }
+    const except = oidsOf([...exceptIds]);
+    if (except.length)
+      tierSql.push(`NOT (u.id = ANY(${p.add(except)}::text[]))`);
+    const text = fill(SEARCH_PEOPLE, {
+      MATCH: [...every, ...tierSql].join(' AND '),
+      LIM: p.add(limit),
+    });
+    return inUnit(undefined, { write: false }, async (k) => {
+      assertOrg(k, orgId);
+      const values = [...p.values];
+      values[0] = k.orgId;
+      const { rows } = await k.query<UserRow>(fill(text, { COLS }), values);
+      return rows.map(
+        (r) => pick(r, PERSON_PICK.directory) as unknown as PersonRow,
+      );
+    });
+  }
+
+  async listPeople(
+    orgId: string,
+    limit: number,
+    exceptIds: readonly string[],
+  ): Promise<PersonRow[]> {
+    if (limit <= 0) return [];
+    const except = oidsOf([...exceptIds]);
+    return (await this.rowsOf(LIST_PEOPLE, orgId, [except, limit])).map(
+      (r) => pick(r, PERSON_PICK.directory) as unknown as PersonRow,
+    );
   }
 
   async listNamesByIds(

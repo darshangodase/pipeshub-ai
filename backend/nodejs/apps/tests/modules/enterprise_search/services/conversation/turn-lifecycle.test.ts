@@ -31,7 +31,7 @@ const lease = (release: LeaseHandle['release'] = async () => undefined) => {
       calls.release.push(args)
       return release(...args)
     },
-    ownershipFilter: () => ({}),
+    ownershipFilter: () => ({ edition: {} }),
     startHeartbeat: () => undefined,
     stopHeartbeat: () => {
       calls.stopHeartbeat += 1

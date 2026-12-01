@@ -84,6 +84,8 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
         describeOutboxContract({
           // an event is appended by a request, which has an organisation; the dispatcher side has none
           repo: {
+            insertStream: () => repo.insertStream(),
+            onceWritten: (tx, fn) => repo.onceWritten(tx, fn),
             append: (e, tx) => inOrg(OUTBOX_ORG, () => repo.append(e, tx)),
             claimNext: (o) => repo.claimNext(o),
             markPublished: (id) => repo.markPublished(id),

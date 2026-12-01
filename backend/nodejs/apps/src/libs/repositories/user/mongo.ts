@@ -28,12 +28,64 @@ import type {
   UserRoleSnapshot,
   UserRole,
   UserWithGroupsDto,
+  PersonFields,
+  PersonRow,
 } from './types';
 
 const oid = (id: string): mongoose.Types.ObjectId =>
   new mongoose.Types.ObjectId(id);
 
 const dto = (row: unknown): UserDto => toPlain<UserDto>(row);
+
+const PERSON_FIELDS: Record<PersonFields, string> = {
+  names: 'fullName firstName lastName',
+  namesAndEmail: 'fullName firstName lastName email',
+  directory: 'fullName firstName middleName lastName email kind isDisabled',
+};
+
+/** The people the picker lists for an org: never another org's, disabled, deleted or service users. */
+const activeMembersOf = (orgId: string) =>
+  ({
+    orgId: oid(orgId),
+    isDeleted: false,
+    isDisabled: { $ne: true },
+    kind: { $in: ['human', null] },
+  }) as const;
+
+/**
+ * One filter per rank of the first token's match. The search fills its limit rank by rank, so a weaker match that sorts
+ * first alphabetically never takes the place of a stronger one.
+ */
+function searchRank(token: string, rank: 0 | 1 | 2): Record<string, unknown> {
+  const prefix = new RegExp(`^${escapeRegExp(token)}`, 'i');
+  if (rank === 0) return { $or: [{ firstName: prefix }, { fullName: prefix }] };
+  if (rank === 1) {
+    return {
+      $or: [
+        { middleName: prefix },
+        { lastName: prefix },
+        { fullName: new RegExp(`\\s${escapeRegExp(token)}`, 'i') },
+      ],
+    };
+  }
+  return {};
+}
+
+/** Anchored, escaped regexes only: typed text is never a pattern. */
+function searchFilter(tokens: readonly string[]): Record<string, unknown>[] {
+  return tokens.map((t) => {
+    const word = new RegExp(`^${escapeRegExp(t)}`, 'i');
+    return {
+      $or: [
+        { firstName: word },
+        { middleName: word },
+        { lastName: word },
+        { email: word },
+        { fullName: new RegExp(`(^|\\s)${escapeRegExp(t)}`, 'i') },
+      ],
+    };
+  });
+}
 
 /**
  * These queries answer "who administers this organisation", and both callers
@@ -369,6 +421,71 @@ export class MongoUserRepository implements UserRepository {
     return row
       ? toPlain<Pick<UserDto, '_id' | 'fullName' | 'email'>>(row)
       : null;
+  }
+
+  async listPeopleByIds(
+    orgId: string,
+    ids: readonly string[],
+    fields: PersonFields,
+  ): Promise<PersonRow[]> {
+    if (ids.length === 0) return [];
+    const users = await Users.find({
+      orgId: oid(orgId),
+      isDeleted: false,
+      _id: { $in: ids.map(oid) },
+    })
+      .select(PERSON_FIELDS[fields])
+      .lean()
+      .exec();
+    return users.map((u) => toPlain<PersonRow>(u));
+  }
+
+  async searchPeople(
+    orgId: string,
+    tokens: readonly string[],
+    rank: 0 | 1 | 2,
+    exceptIds: readonly string[],
+    limit: number,
+  ): Promise<PersonRow[]> {
+    // `.limit(0)` would mean no limit, and an empty `$and` is refused.
+    if (tokens.length === 0 || limit <= 0) return [];
+    const users = await Users.find({
+      ...activeMembersOf(orgId),
+      $and: searchFilter(tokens),
+      ...searchRank(tokens[0] ?? '', rank),
+      ...(exceptIds.length > 0 && { _id: { $nin: exceptIds.map(oid) } }),
+    })
+      .select(PERSON_FIELDS.directory)
+      .sort({ fullName: 1, _id: 1 })
+      .limit(limit)
+      .lean()
+      .exec();
+    return users.map((u) => toPlain<PersonRow>(u));
+  }
+
+  async listPeople(
+    orgId: string,
+    limit: number,
+    exceptIds: readonly string[],
+  ): Promise<PersonRow[]> {
+    // `.limit(0)` would mean no limit.
+    if (limit <= 0) return [];
+    const users = await Users.find({
+      ...activeMembersOf(orgId),
+      // Only people the caller can recognise before typing: those who have joined and have a name. An invitee has
+      // not signed in yet (`hasLoggedIn: false`, and the bulk invite stores no name), and a missing `fullName` sorts
+      // before every name, so a few invites would take every slot. `$gt: ''` matches non-empty strings only, as a
+      // range on the org's name index. Anyone left out is still found by typing their name or email.
+      hasLoggedIn: { $ne: false },
+      fullName: { $gt: '' },
+      ...(exceptIds.length > 0 && { _id: { $nin: exceptIds.map(oid) } }),
+    })
+      .select(PERSON_FIELDS.directory)
+      .sort({ fullName: 1, _id: 1 })
+      .limit(limit)
+      .lean()
+      .exec();
+    return users.map((u) => toPlain<PersonRow>(u));
   }
 
   async listNamesByIds(

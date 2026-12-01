@@ -1,4 +1,3 @@
-import mongoose from 'mongoose';
 import { Response, NextFunction } from 'express';
 import {
   AuthenticatedServiceRequest,
@@ -26,13 +25,11 @@ import {
 } from '../services/project.service';
 import { ProjectKnowledgeBaseService } from '../services/project-kb.service';
 import { IProject, ProjectDto, ProjectRole } from '../types/project.interfaces';
-import { ChatSession } from '../../enterprise_search/schema/chat.session.schema';
-import { IChatSessionDocument } from '../../enterprise_search/types/conversation.interfaces';
-import { asQueryFilter } from '../../../libs/utils/mongo-filter';
+import { getConversationRepository } from '../../../libs/repositories/conversation';
 import { resolveCallerTeamIds } from '../utils/team-membership';
 import {
   conversationContextOf,
-  listFilterOf,
+  listScopeOf,
 } from '../../enterprise_search/services/conversation/http/conversation-context';
 import {
   conversationExtensions,
@@ -103,7 +100,7 @@ export const listProjects =
           scope,
           includeArchived,
           isArchived,
-          visibleConversations: listFilterOf(req),
+          visibleConversations: listScopeOf(req),
         },
         callerTeamIds,
       );
@@ -414,25 +411,14 @@ export const getProjectConversations =
       };
       const skip = (page - 1) * limit;
 
-      const filter = {
-        $and: [
-          listFilterOf(req),
-          { projectId: new mongoose.Types.ObjectId(projectId) },
-          // A Compare models branch is opened by its id, never listed.
-          { compareOf: { $exists: false } },
-        ],
-      };
-
-      const [conversations, totalCount] = await Promise.all([
-        ChatSession.find(asQueryFilter<IChatSessionDocument>(filter))
-          .sort({ lastActivityAt: -1, _id: -1 })
-          .skip(skip)
-          .limit(limit)
-          .select(lists.select(conversationContextOf(req)))
-          .lean()
-          .exec(),
-        ChatSession.countDocuments(asQueryFilter<IChatSessionDocument>(filter)),
-      ]);
+      const { rows: conversations, total: totalCount } =
+        await getConversationRepository().listProjectSessions({
+          scope: listScopeOf(req),
+          projectId,
+          skip,
+          limit,
+          fields: lists.select(conversationContextOf(req)),
+        });
 
       const ctx = conversationContextOf(req);
       const decorate = await lists.rowDecorator(ctx, conversations);

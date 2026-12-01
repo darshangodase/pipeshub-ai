@@ -41,11 +41,30 @@ export function decodeValue(f: FieldMap, v: unknown): unknown {
     case 'text_array':
     case 'sha256':
       return v;
+    case 'ext':
+      return extValue(v);
   }
+}
+
+/** A value of `ext` in the document's form: a tagged date (`{"$date": ...}`) as its ISO text, the rest as it is. */
+function extValue(v: unknown): unknown {
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(extValue);
+  const o = v as Record<string, unknown>;
+  const keys = Object.keys(o);
+  if (keys.length === 1 && keys[0] === '$date') return iso(o.$date);
+  return Object.fromEntries(keys.map((k) => [k, extValue(o[k])]));
 }
 
 function putField(doc: Doc, f: FieldMap, row: Row, nulls: Set<string>): void {
   const raw = row[f.col];
+  if (f.type === 'ext') {
+    for (const [k, x] of Object.entries(
+      (decodeValue(f, raw) as Doc | null) ?? {},
+    ))
+      setPath(doc, k, x);
+    return;
+  }
   if (raw === null || raw === undefined) {
     const mode = f.presence ?? 'omit';
     if (

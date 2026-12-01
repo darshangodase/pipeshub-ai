@@ -4,7 +4,7 @@ import sinon from 'sinon'
 import mongoose from 'mongoose'
 import { Users } from '../../../../src/modules/user_management/schema/users.schema'
 import {
-  MongoUserDirectory,
+  UserDirectory,
   SEARCH_RANK,
   displayNameOf,
   matchesSearchTokens,
@@ -33,7 +33,7 @@ describe('displayNameOf', () => {
   })
 })
 
-describe('MongoUserDirectory', () => {
+describe('UserDirectory', () => {
   afterEach(() => sinon.restore())
 
   const org = new mongoose.Types.ObjectId().toString()
@@ -42,7 +42,7 @@ describe('MongoUserDirectory', () => {
     const a = new mongoose.Types.ObjectId()
     const { find, chain } = stubFind([{ _id: a, fullName: 'Ada' }])
 
-    const names = await new MongoUserDirectory().displayNames(org, [a.toString(), a.toString(), 'bad'])
+    const names = await new UserDirectory().displayNames(org, [a.toString(), a.toString(), 'bad'])
 
     expect(find.calledOnce).to.equal(true)
     const [filter] = find.firstCall.args as unknown as [{ orgId: mongoose.Types.ObjectId; isDeleted: boolean; _id: { $in: unknown[] } }]
@@ -58,7 +58,7 @@ describe('MongoUserDirectory', () => {
     const other = new mongoose.Types.ObjectId()
     stubFind([{ _id: found, email: 'f@x.y' }])
 
-    const names = await new MongoUserDirectory().displayNames(org, [found.toString(), other.toString()])
+    const names = await new UserDirectory().displayNames(org, [found.toString(), other.toString()])
 
     expect(names.get(found.toString())).to.equal('f@x.y')
     expect(names.get(other.toString())).to.equal('')
@@ -69,7 +69,7 @@ describe('MongoUserDirectory', () => {
     const named = new mongoose.Types.ObjectId()
     const { chain } = stubFind([{ _id: noName, email: 'n@x.y' }, { _id: named, firstName: 'Lin', email: 'l@x.y' }])
 
-    const names = await new MongoUserDirectory().displayNames(org, [noName.toString(), named.toString()], { emailFallback: false })
+    const names = await new UserDirectory().displayNames(org, [noName.toString(), named.toString()], { emailFallback: false })
 
     expect(chain.select.calledOnceWithExactly('fullName firstName lastName')).to.equal(true)
     expect(names.get(noName.toString())).to.equal('')
@@ -78,7 +78,7 @@ describe('MongoUserDirectory', () => {
 
   it('displayNames does not query when there is no valid id', async () => {
     const { find } = stubFind([])
-    expect((await new MongoUserDirectory().displayNames(org, ['x'])).size).to.equal(0)
+    expect((await new UserDirectory().displayNames(org, ['x'])).size).to.equal(0)
     expect(find.called).to.equal(false)
   })
 
@@ -90,7 +90,7 @@ describe('MongoUserDirectory', () => {
       { _id: human, firstName: 'Lin', email: 'l@x.y' },
     ])
 
-    const users = await new MongoUserDirectory().findByIds(org, [svc.toString(), human.toString(), svc.toString()])
+    const users = await new UserDirectory().findByIds(org, [svc.toString(), human.toString(), svc.toString()])
 
     expect(find.calledOnce).to.equal(true)
     expect(users).to.deep.equal([
@@ -101,7 +101,7 @@ describe('MongoUserDirectory', () => {
 
   it('findByIds returns nothing without querying when no id is valid', async () => {
     const { find } = stubFind([])
-    expect(await new MongoUserDirectory().findByIds(org, [])).to.deep.equal([])
+    expect(await new UserDirectory().findByIds(org, [])).to.deep.equal([])
     expect(find.called).to.equal(false)
   })
 })
@@ -125,7 +125,7 @@ describe('user search tokens', () => {
   })
 })
 
-describe('MongoUserDirectory.searchOrgMembers', () => {
+describe('UserDirectory.searchOrgMembers', () => {
   afterEach(() => sinon.restore())
   const org = new mongoose.Types.ObjectId().toString()
 
@@ -134,7 +134,7 @@ describe('MongoUserDirectory.searchOrgMembers', () => {
     const { find, chain } = stubFind([])
     chain.exec.onFirstCall().resolves([{ _id: id, firstName: 'John', lastName: 'Smith', email: 'j@x.y' }])
 
-    const out = await new MongoUserDirectory().searchOrgMembers(org, 'jo sm.*', 7)
+    const out = await new UserDirectory().searchOrgMembers(org, 'jo sm.*', 7)
 
     const [filter] = find.firstCall.args as unknown as [Record<string, any>]
     expect(filter.orgId.toString()).to.equal(org)
@@ -156,7 +156,7 @@ describe('MongoUserDirectory.searchOrgMembers', () => {
     const { find, chain } = stubFind([])
     chain.exec.onFirstCall().resolves([{ _id: id, firstName: 'Ann' }])
 
-    await new MongoUserDirectory().searchOrgMembers(org, 'an', 5)
+    await new UserDirectory().searchOrgMembers(org, 'an', 5)
 
     expect(find.callCount).to.equal(3)
     const filters = find.getCalls().map((c) => c.args[0] as Record<string, any>)
@@ -175,13 +175,13 @@ describe('MongoUserDirectory.searchOrgMembers', () => {
       { _id: new mongoose.Types.ObjectId(), firstName: 'Ann' },
       { _id: new mongoose.Types.ObjectId(), firstName: 'Anna' },
     ])
-    await new MongoUserDirectory().searchOrgMembers(org, 'an', 2)
+    await new UserDirectory().searchOrgMembers(org, 'an', 2)
     expect(find.callCount).to.equal(1)
   })
 
   it('does not query for an empty query, a zero limit or a bad org id', async () => {
     const { find } = stubFind([])
-    const dir = new MongoUserDirectory()
+    const dir = new UserDirectory()
     expect(await dir.searchOrgMembers(org, '   ', 5)).to.deep.equal([])
     expect(await dir.searchOrgMembers(org, 'jo', 0)).to.deep.equal([])
     expect(await dir.searchOrgMembers('nope', 'jo', 5)).to.deep.equal([])
@@ -189,7 +189,7 @@ describe('MongoUserDirectory.searchOrgMembers', () => {
   })
 })
 
-describe('MongoUserDirectory.listOrgMembers', () => {
+describe('UserDirectory.listOrgMembers', () => {
   afterEach(() => sinon.restore())
   const org = new mongoose.Types.ObjectId().toString()
 
@@ -198,7 +198,7 @@ describe('MongoUserDirectory.listOrgMembers', () => {
     const left = new mongoose.Types.ObjectId()
     const { find, chain } = stubFind([{ _id: id, fullName: 'Ann Lee', email: 'a@x.y' }])
 
-    const out = await new MongoUserDirectory().listOrgMembers(org, 5, [left.toString(), 'not-an-id'])
+    const out = await new UserDirectory().listOrgMembers(org, 5, [left.toString(), 'not-an-id'])
 
     const [filter] = find.firstCall.args as unknown as [Record<string, any>]
     expect(filter.orgId.toString()).to.equal(org)
@@ -214,7 +214,7 @@ describe('MongoUserDirectory.listOrgMembers', () => {
   it('lists only people who have joined and have a name: never an invitee, nor anyone with no full name', async () => {
     const { find } = stubFind([])
 
-    await new MongoUserDirectory().listOrgMembers(org, 5)
+    await new UserDirectory().listOrgMembers(org, 5)
 
     const [filter] = find.firstCall.args as unknown as [Record<string, any>]
     expect(filter.hasLoggedIn).to.deep.equal({ $ne: false })
@@ -223,7 +223,7 @@ describe('MongoUserDirectory.listOrgMembers', () => {
 
   it('does not query for a zero limit or a bad org id', async () => {
     const { find } = stubFind([])
-    const dir = new MongoUserDirectory()
+    const dir = new UserDirectory()
     expect(await dir.listOrgMembers(org, 0)).to.deep.equal([])
     expect(await dir.listOrgMembers('nope', 5)).to.deep.equal([])
     expect(find.called).to.equal(false)
@@ -276,7 +276,7 @@ function fakeUsers(rows: Row[]) {
   }) as never)
 }
 
-describe('MongoUserDirectory.searchOrgMembers ranking', () => {
+describe('UserDirectory.searchOrgMembers ranking', () => {
   afterEach(() => sinon.restore())
   const org = new mongoose.Types.ObjectId()
   const person = (firstName: string, lastName: string, extra: Row = {}): Row => ({
@@ -289,7 +289,7 @@ describe('MongoUserDirectory.searchOrgMembers ranking', () => {
     email: `${firstName.toLowerCase()}.${lastName.toLowerCase()}@acme.test`,
     ...extra,
   })
-  const names = async (q: string, limit = 20) => (await new MongoUserDirectory().searchOrgMembers(org.toString(), q, limit)).map((u) => u.displayName)
+  const names = async (q: string, limit = 20) => (await new UserDirectory().searchOrgMembers(org.toString(), q, limit)).map((u) => u.displayName)
 
   it('puts first-name matches ahead of 30 people who sort first and match only by last name', async () => {
     const lastNameOnly = Array.from({ length: 30 }, (_, i) => person(`Aa${String(i).padStart(2, '0')}`, 'Abbott'))

@@ -7,6 +7,7 @@ import * as utilsModule from '../../../../src/modules/enterprise_search/utils/ut
 import { handleRegenerationStreamData } from '../../../../src/modules/enterprise_search/utils/utils'
 import { useDocumentAsSession } from './doc-backed-repo'
 import { setConversationRepository } from '../../../../src/libs/repositories/conversation'
+import type { Tx } from '../../../../src/libs/repositories/uow'
 
 // The helpers write the session through the repository; these run them with the test's
 // document-like conversation standing in for the stored row (its own `save` stub is the write).
@@ -144,7 +145,7 @@ const feed = (res: FakeResponse, call: StreamCall): string => {
     call.buffer ?? '',
     call.conversation ? asDoc(call.conversation) : null,
     call.messageId ?? null,
-    null,
+    undefined,
     'req-regen',
     asRes(res),
     call.onComplete ?? ((): void => undefined),
@@ -272,7 +273,7 @@ describe('Regenerating an answer (enterprise search utils)', () => {
       expect(at(conversation.conversationErrors).messageId?.toString()).to.equal(messageId.toString())
       expect(sessionWrite.calledOnce).to.equal(true)
       const [writeFilter, update] = sessionWrite.firstCall.args as [Record<string, unknown>, Record<string, any>]
-      expect(writeFilter).to.deep.include({ _id: conversation._id, isDeleted: false })
+      expect(writeFilter).to.deep.include({ _id: String(conversation._id), isDeleted: false })
       expect(update.$set).to.include({ status: CONVERSATION_STATUS.FAILED, failReason: 'The AI model is not configured.' })
       expect(update.$push.conversationErrors.$each[0].messageId.toString()).to.equal(messageId.toString())
       expect(update.$inc, 'the row took its own stamp; the session write adds none').to.equal(undefined)
@@ -575,7 +576,7 @@ describe('Regenerating an answer (enterprise search utils)', () => {
         asDoc(conversation),
         messageId.toString(),
         new mongoose.Types.ObjectId().toString(),
-        mongoSession,
+        { store: 'mongo', session: mongoSession } as Tx,
       )
 
       expect(citationSave.firstCall.args[1]).to.deep.equal({ session: mongoSession })
