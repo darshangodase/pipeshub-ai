@@ -1,4 +1,3 @@
-import mongoose, { ClientSession } from 'mongoose';
 import {
   ConflictError,
   ForbiddenError,
@@ -15,18 +14,14 @@ import type {
   MessageDto,
   MessageRow,
   NewMessage,
+  NewSession,
+  RowRange,
   SessionScope,
 } from '../../../libs/repositories/conversation/types';
 import type { ConversationRepository } from '../../../libs/repositories/conversation';
 import { MongoTx, sessionOf } from '../../../libs/repositories/mongo';
 import type { Tx } from '../../../libs/repositories/uow';
-import { ChatSession } from '../schema/chat.session.schema';
 import {
-  ChatSessionMessage,
-  NOT_REMOVED,
-} from '../schema/chat.session.message.schema';
-import {
-  IChatSession,
   IChatSessionDocument,
   IMessage,
   IMessagePart,
@@ -293,11 +288,12 @@ export async function* messagesUpTo(
  */
 async function copyForkArtifacts(
   copyArtifacts: ArtifactCopier,
-  sourceId: mongoose.Types.ObjectId,
+  sourceId: string,
   lastSeq: number,
-  forkId: mongoose.Types.ObjectId,
-  rowFilter: Record<string, unknown>,
+  forkId: string,
+  rowFilter: RowRange,
 ): Promise<ArtifactCopyMap> {
+<<<<<<< oss
   const withMarkers = await ChatSessionMessage.find(
     {
       sessionId: sourceId,
@@ -309,19 +305,44 @@ async function copyForkArtifacts(
     { content: 1, senderId: 1 },
   ).lean();
   // Only the owner's own turns: a collaborator's artifacts are never copied (SS2).
+||||||| ee-base
+  const withMarkers = await ChatSessionMessage.find(
+    {
+      sessionId: sourceId,
+      seq: { $lte: lastSeq },
+      ...NOT_REMOVED,
+      ...rowFilter,
+      content: { $regex: '::artifact\\[' },
+    },
+    { content: 1 },
+  ).lean();
+=======
+>>>>>>> ee-change
   const refs = collectArtifactRefs(
+<<<<<<< oss
     withMarkers
       .filter((row) => senderOf(row) === null)
       .map((row) => {
         const { content } = row as { content?: unknown };
         return typeof content === 'string' ? content : '';
       }),
+||||||| ee-base
+    withMarkers.map((row) => {
+      const { content } = row as { content?: unknown };
+      return typeof content === 'string' ? content : '';
+    }),
+=======
+    await getConversationRepository().listLiveMarkerContents(sourceId, {
+      ...rowFilter,
+      seq: { $lte: lastSeq },
+    }),
+>>>>>>> ee-change
   );
   if (refs.length === 0) {
     return new ArtifactCopyMap([]);
   }
 
-  const outcome = await copyArtifacts(String(forkId), refs);
+  const outcome = await copyArtifacts(forkId, refs);
   const broken = outcome.failed.filter((f) => f.reason === 'error');
   if (broken.length > 0) {
     throw new InternalServerError(
@@ -396,7 +417,7 @@ async function withCopiedCitations(
 
 /** Artifacts copied for a fork before its chat is written. */
 export interface ForkArtifacts {
-  forkId: mongoose.Types.ObjectId;
+  forkId: string;
   copies: ArtifactCopyMap;
 }
 
@@ -410,22 +431,23 @@ export interface ForkArtifacts {
 export async function copyArtifactsForFork(
   source: IChatSessionDocument,
   messageId: string,
-  forkId: mongoose.Types.ObjectId,
+  forkId: string,
   copyArtifacts: ArtifactCopier,
   /** As `copySessionUpToMessage`'s: only the rows the fork will hold lend it artifacts. */
-  rowFilter: Record<string, unknown> = {},
+  rowFilter: RowRange = {},
 ): Promise<ForkArtifacts> {
-  const forkPoint = await ChatSessionMessage.findOne(
-    { _id: messageId, sessionId: source._id, ...NOT_REMOVED, ...rowFilter },
-    { seq: 1 },
-  ).lean();
+  const forkPoint = await getConversationRepository().findLiveRowIn(
+    String(source._id),
+    messageId,
+    rowFilter,
+  );
   if (!forkPoint) {
     throw new NotFoundError('Message not found');
   }
   const copies = await copyForkArtifacts(
     copyArtifacts,
-    source._id,
-    forkPoint.seq,
+    String(source._id),
+    forkPoint.seq as number,
     forkId,
     rowFilter,
   );
@@ -453,39 +475,40 @@ export async function copySessionUpToMessage(
   userId: string,
   orgId: string,
   fields: ForkSessionFields,
-  mongoSession?: ClientSession | null,
+  tx?: Tx,
   artifacts?: ForkArtifacts,
   /** Narrows the rows copied, for a source whose readers do not all see every row. */
-  rowFilter: Record<string, unknown> = {},
+  rowFilter: RowRange = {},
 ): Promise<ForkChatSessionResult> {
-  const sourceId = source._id;
-  const sessionOption = mongoSession ? { session: mongoSession } : undefined;
-  const forkPoint = await ChatSessionMessage.findOne(
-    { _id: messageId, sessionId: sourceId, ...NOT_REMOVED, ...rowFilter },
-    undefined,
-    sessionOption,
-  ).lean();
+  const repo = getConversationRepository();
+  const sourceId = String(source._id);
+  const forkPoint = await repo.findLiveRowIn(
+    sourceId,
+    messageId,
+    rowFilter,
+    tx,
+  );
 
   if (!forkPoint) {
     throw new NotFoundError('Message not found');
   }
+  const forkSeq = forkPoint.seq as number;
 
   // Counted before the session exists because its metadata is written once, at
   // creation, and the "forked from here" line is placed by this count.
-  const copiedCount = await ChatSessionMessage.countDocuments({
-    sessionId: sourceId,
-    seq: { $lte: forkPoint.seq },
-    ...NOT_REMOVED,
-    ...rowFilter,
-  }).session(mongoSession ?? null);
+  const copiedCount = await repo.countLiveRowsIn(
+    sourceId,
+    { ...rowFilter, seq: { $lte: forkSeq } },
+    tx,
+  );
 
-  const sessionFields: Partial<IChatSession> = {
-    orgId: new mongoose.Types.ObjectId(orgId),
-    userId: new mongoose.Types.ObjectId(userId),
-    initiator: new mongoose.Types.ObjectId(userId),
+  const sessionFields: NewSession = {
+    orgId,
+    userId,
+    initiator: userId,
     title: await forkTitleFor(
       {
-        _id: String(sourceId),
+        _id: sourceId,
         title: source.title,
         agentKey: source.agentKey,
       },
@@ -496,16 +519,23 @@ export async function copySessionUpToMessage(
     status: CONVERSATION_STATUS.COMPLETE,
     modelInfo: source.modelInfo,
     sessionType: fields.sessionType,
-    isShared: false,
-    isDeleted: false,
-    isArchived: false,
-    metadata: new Map<string, unknown>([
-      ['forkedFromConversationId', String(sourceId)],
-      ['forkedFromMessageId', messageId],
-      ['forkedMessageCount', copiedCount],
-    ]),
+    metadata: {
+      forkedFromConversationId: sourceId,
+      forkedFromMessageId: messageId,
+      forkedMessageCount: copiedCount,
+    },
+    ...(fields.sessionType === 'agent' && {
+      agentKey: fields.agentKey ?? source.agentKey,
+      conversationSource: 'agent_chat' as const,
+    }),
+    ...(fields.projectId && {
+      projectId: fields.projectId,
+      projectVisibility: 'private' as const,
+    }),
+    ...(artifacts && { id: artifacts.forkId }),
   };
 
+<<<<<<< oss
   if (fields.sessionType === 'agent') {
     sessionFields.agentKey = fields.agentKey ?? source.agentKey;
     sessionFields.conversationSource = 'agent_chat';
@@ -529,6 +559,29 @@ export async function copySessionUpToMessage(
     await harnessVersionOf(String(sourceId), String(source.orgId), unit),
     unit,
   );
+||||||| ee-base
+  if (fields.sessionType === 'agent') {
+    sessionFields.agentKey = fields.agentKey ?? source.agentKey;
+    sessionFields.conversationSource = 'agent_chat';
+  }
+
+  if (fields.projectId) {
+    sessionFields.projectId = new mongoose.Types.ObjectId(fields.projectId);
+    sessionFields.projectVisibility = 'private';
+  }
+
+  const conversation = (await new ChatSession({
+    ...sessionFields,
+    ...(artifacts && { _id: artifacts.forkId }),
+  }).save(sessionOption)) as IChatSessionDocument;
+  const forkId = conversation._id;
+=======
+  const conversation = (await repo.createSession(
+    sessionFields,
+    tx,
+  )) as unknown as IChatSessionDocument;
+  const forkId = String(conversation._id);
+>>>>>>> ee-change
   const copies = artifacts?.copies ?? new ArtifactCopyMap([]);
 
   let messageCount = 0;
@@ -560,43 +613,38 @@ export async function copySessionUpToMessage(
         unit,
         getConversationRepository(),
       ),
-      mongoSession,
+      tx,
     );
     messageCount += rows.length;
   };
   try {
     let nextSeq = 0;
     for (;;) {
-      const batch = await ChatSessionMessage.find(
-        {
-          sessionId: sourceId,
-          seq: { $gte: nextSeq, $lte: forkPoint.seq },
-          ...NOT_REMOVED,
-          ...rowFilter,
-        },
-        undefined,
-        sessionOption,
-      )
-        // Each copy keeps its answer's label; the append binds it to the copy's own version and text.
-        .select('+provenance +labelHistory')
-        .sort({ seq: 1 })
-        .limit(FORK_COPY_BATCH_SIZE)
-        .lean();
+      // Each copy keeps its answer's label; the append binds it to the copy's own version and text.
+      const batch = await repo.listRowsToCopy(
+        sourceId,
+        { ...rowFilter, seq: { $gte: nextSeq, $lte: forkSeq } },
+        FORK_COPY_BATCH_SIZE,
+        tx,
+      );
       if (batch.length === 0) {
         break;
       }
       const kept = answered.take(
-        await forkerMaySee(source, String(forkId), batch, userId, orgId),
+        await forkerMaySee(source, forkId, batch, userId, orgId),
       );
       await append(kept);
       nextSeq = (batch[batch.length - 1] as { seq: number }).seq + 1;
     }
     await append(answered.end());
   } catch (error) {
-    if (!mongoSession) {
-      // row-writer-exempt: the fork never existed to any reader, so its rows go without a trace.
-      await ChatSessionMessage.deleteMany({ sessionId: forkId });
-      await ChatSession.deleteOne({ _id: forkId });
+    // A unit of work that is not atomic (a standalone MongoDB) leaves the half copy behind; the fork never existed to
+    // any reader, so its rows go without a trace.
+    const atomic =
+      tx !== undefined &&
+      (tx.store === 'postgres' || sessionOf(tx) !== undefined);
+    if (!atomic) {
+      await repo.discardSession(forkId, orgId);
     }
     throw error;
   }

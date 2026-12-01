@@ -74,6 +74,9 @@ import { Users } from '../../../../src/modules/user_management/schema/users.sche
 import { AGUI_PROTOCOL, LEGACY_PROTOCOL } from '../../../../src/modules/enterprise_search/utils/agui'
 import { CONVERSATION_STATUS } from '../../../../src/modules/enterprise_search/constants/constants'
 import { useConversationExtensions } from '../../../../src/modules/enterprise_search/services/conversation/conversation-extensions'
+import type { SessionSelection } from '../../../../src/libs/repositories/conversation'
+import { selectionsFilter } from '../../../../src/libs/repositories/conversation/scoped/mongo'
+import type { Tx } from '../../../../src/libs/repositories/uow'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -210,9 +213,9 @@ describe('Enterprise Search Utils', () => {
       // The ids go into the filters as given: strings here, as the other helpers of this block take them.
       await retireMessagesById([id], { sessionId, orgId } as never)
       await appendMessageFeedback(id, orgId, {})
-      expect(read.firstCall.args[0]).to.deep.include({ _id: id, orgId, sessionId })
-      expect(retire.firstCall.args[0]).to.deep.include({ _id: id, orgId, sessionId })
-      expect(upd.firstCall.args[0]).to.deep.equal({ _id: id, orgId })
+      expect(read.firstCall.args[0]).to.deep.include({ _id: String(id), orgId, sessionId })
+      expect(retire.firstCall.args[0]).to.deep.include({ _id: String(id), orgId, sessionId })
+      expect(upd.firstCall.args[0]).to.deep.equal({ _id: String(id), orgId })
     })
   })
 
@@ -640,7 +643,14 @@ describe('Enterprise Search Utils', () => {
       const citations = [{ _id: citationId, content: 'cite1' }] as any[]
       const result = buildAIResponseMessage(aiResponse as any, citations)
       expect(result.citations).to.have.length(1)
+<<<<<<< oss
       expect(result.citations![0]!.citationId).to.equal(citationId)
+||||||| ee-base
+      expect(result.citations![0].citationId).to.equal(citationId)
+=======
+      expect(result.citations![0].citationId).to.be.instanceOf(mongoose.Types.ObjectId)
+      expect(String(result.citations![0].citationId)).to.equal(String(citationId))
+>>>>>>> ee-change
     })
   })
 
@@ -3666,7 +3676,7 @@ describe('Enterprise Search Utils - coverage', () => {
         { _id: conversationId },
         [],
         [],
-        fakeSession,
+        { store: 'mongo', session: fakeSession } as Tx,
       )
 
       expect(chain.session.calledOnceWithExactly(fakeSession)).to.be.true
@@ -4103,9 +4113,9 @@ describe('chatSessions helpers', () => {
     const orgId = new mongoose.Types.ObjectId()
     await updateUserQueryContent(messageId, 'Edited question', sessionId, orgId)
     expect(updateStub.firstCall.args[0]).to.deep.equal({
-      _id: messageId,
-      orgId,
-      sessionId,
+      _id: String(messageId),
+      orgId: String(orgId),
+      sessionId: String(sessionId),
       messageType: 'user_query',
       removedAt: { $exists: false },
     })
@@ -4122,9 +4132,10 @@ describe('chatSessions helpers', () => {
       .callsFake(((filter: { _id: unknown }) => Promise.resolve({ _id: filter._id, messageType: 'tool_call' })) as any)
     const retire = sinon.stub(ChatSessionMessage, 'updateOne').resolves({ matchedCount: 1 } as any)
     expect(await retireMessagesById(ids, { sessionId, orgId })).to.equal(2)
+    const sameConversation = { orgId: String(orgId), sessionId: String(sessionId) }
     for (const [i, id] of ids.entries()) {
-      expect(read.getCall(i).args[0]).to.deep.include({ _id: id, orgId, sessionId })
-      expect(retire.getCall(i).args[0]).to.deep.include({ _id: id, orgId, sessionId })
+      expect(read.getCall(i).args[0]).to.deep.include({ _id: String(id), ...sameConversation })
+      expect(retire.getCall(i).args[0]).to.deep.include({ _id: String(id), ...sameConversation })
     }
   })
 
@@ -4192,7 +4203,7 @@ describe('chatSessions helpers', () => {
     ownChats(sid)
     const agg = sinon.stub(ChatSessionMessage, 'aggregate').resolves([{ _id: sid }])
     const ids = await findSessionIdsMatchingContent(VALID_OID2, 'hello', { ownerId: VALID_OID, limit: 10 })
-    expect(ids).to.deep.equal([sid])
+    expect(ids).to.deep.equal([String(sid)])
     // One more than the cap is asked for, to tell whether the search was cut short.
     expect(agg.firstCall.args[0][2]).to.deep.equal({ $limit: 11 })
   })
@@ -4202,18 +4213,27 @@ describe('chatSessions helpers', () => {
     ownChats(...rows.map((r) => r._id))
     sinon.stub(ChatSessionMessage, 'aggregate').resolves(rows)
     const ids = await findSessionIdsMatchingContent(VALID_OID2, 'hello', { ownerId: VALID_OID, limit: 2 })
+<<<<<<< oss
     expect(ids).to.deep.equal([rows[0]!._id, rows[1]!._id])
+||||||| ee-base
+    expect(ids).to.deep.equal([rows[0]._id, rows[1]._id])
+=======
+    expect(ids).to.deep.equal([String(rows[0]._id), String(rows[1]._id)])
+>>>>>>> ee-change
   })
 
   it('findSessionIdsMatchingContent matches only within the caller\'s own chats the filter accepts, newest first', async () => {
     const accessible = new mongoose.Types.ObjectId()
     const { chain, find } = ownChats(accessible)
-    const filter = { $and: [{ isArchived: false }] }
+    const list: SessionSelection = {
+      scope: { orgId: VALID_OID2, userId: VALID_OID, target: { kind: 'chat' }, owned: true, shared: false, shareRows: false, projectIds: [] },
+      state: { archived: 'no' },
+    }
     const agg = sinon.stub(ChatSessionMessage, 'aggregate').resolves([{ _id: accessible }])
-    const ids = await findSessionIdsMatchingContent(VALID_OID2, 'hello', { ownerId: VALID_OID, sessionFilter: filter })
-    expect(ids).to.deep.equal([accessible])
+    const ids = await findSessionIdsMatchingContent(VALID_OID2, 'hello', { ownerId: VALID_OID, within: [list] })
+    expect(ids).to.deep.equal([String(accessible)])
     expect(find.firstCall.args[0]).to.deep.equal({
-      $and: [filter, { orgId: new mongoose.Types.ObjectId(VALID_OID2), userId: new mongoose.Types.ObjectId(VALID_OID) }],
+      $and: [selectionsFilter([list]), { orgId: new mongoose.Types.ObjectId(VALID_OID2), userId: new mongoose.Types.ObjectId(VALID_OID) }],
     })
     expect(chain.sort.firstCall.args[0]).to.deep.equal({ lastActivityAt: -1, _id: -1 })
     expect(chain.limit.firstCall.args[0]).to.equal(10000)
@@ -4292,7 +4312,7 @@ describe('chatSessions helpers', () => {
   it('findSessionIdsMatchingContent skips the message scan when the caller has no chat to match', async () => {
     ownChats()
     const agg = sinon.stub(ChatSessionMessage, 'aggregate')
-    expect(await findSessionIdsMatchingContent(VALID_OID2, 'hello', { ownerId: VALID_OID, sessionFilter: {} })).to.deep.equal([])
+    expect(await findSessionIdsMatchingContent(VALID_OID2, 'hello', { ownerId: VALID_OID })).to.deep.equal([])
     expect(agg.called).to.equal(false)
   })
 

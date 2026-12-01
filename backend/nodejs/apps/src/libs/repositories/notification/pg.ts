@@ -15,6 +15,7 @@ import {
   oidOf,
   Params,
 } from '../pg-util';
+import { invalidNotificationPaths } from './validate';
 import type { KernelTx } from '../pg-util';
 import type {
   InsertNewResult,
@@ -108,6 +109,10 @@ export class PgNotificationRepository
   ): Promise<ImportStats> {
     return importNotificationDocs(kernelTx(tx), docs);
   }
+  invalidPaths(row: NewNotification): string[] {
+    return invalidNotificationPaths(row);
+  }
+
   async insert(row: NewNotification): Promise<NotificationRow> {
     return (await this.insertMany([row]))[0] as NotificationRow;
   }

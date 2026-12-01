@@ -1,6 +1,11 @@
 /** The source side of a comparison: a raw MongoDB document brought to the form the mapping describes, with every change counted. */
 import { createHash } from 'node:crypto';
 import { neutral } from '../../libs/repositories/import';
+import {
+  encodeExt,
+  extensionFields,
+  type ExtensionTarget,
+} from '../../libs/repositories/extension-fields';
 import { canonicalDocument } from './verify-values';
 import {
   Doc,
@@ -13,6 +18,17 @@ import {
 } from './canonical';
 import type { CollectionMapping } from './mapping/types';
 import { fieldCarrier } from './mapping';
+
+/** The document with the fields a build's schema adds in their `ext` form (dates tagged, ids as hex). */
+function withTaggedExtensionFields(
+  raw: Record<string, unknown>,
+  target: ExtensionTarget,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw };
+  for (const name of Object.keys(extensionFields()[target]))
+    if (out[name] !== undefined) out[name] = encodeExt(out[name]);
+  return out;
+}
 
 export class SourceReport {
   nul = new Map<string, number>();
@@ -39,14 +55,22 @@ export class SourceReport {
   }
 }
 
-/** Store-neutral form of a raw driver document, with U+0000 stripped (counted by path). Used by the copy and the verifier alike. */
+/**
+ * Store-neutral form of a raw driver document, with U+0000 stripped (counted by path). Used by the copy and the verifier alike.
+ * With `extension`, the fields a build's schema adds keep their dates tagged (`encodeExt`), as their `ext` column holds them.
+ */
 export function toNeutral(
   raw: unknown,
   rep: SourceReport,
   collection: string,
+  extension?: ExtensionTarget,
 ): Doc {
   const nul = new Map<string, number>();
-  const doc = stripNulCounted(neutral(raw) as Doc, nul);
+  const tagged =
+    extension && raw !== null && typeof raw === 'object'
+      ? withTaggedExtensionFields(raw as Record<string, unknown>, extension)
+      : raw;
+  const doc = stripNulCounted(neutral(tagged) as Doc, nul);
   for (const [p, n] of nul)
     rep.nul.set(
       `${collection}.${p}`,

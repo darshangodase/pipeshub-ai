@@ -4,10 +4,10 @@ import sinon from 'sinon'
 import * as controller from '../../../../../src/modules/enterprise_search/controller/es_controller'
 import {
   conversationContextOf,
-  kindFilterOf,
+  kindScopeOf,
   setConversationContext,
 } from '../../../../../src/modules/enterprise_search/services/conversation/http/conversation-context'
-import { EXCLUDE_AGENT, ONLY_AGENT } from '../../../../../src/modules/enterprise_search/constants/constants'
+import type { SessionKindScope } from '../../../../../src/libs/repositories/conversation'
 import { FakeAIBackend, FakeSSEResponse, InMemoryChatStore, oid, settle } from '../../controller/chat-test-harness'
 import { withOwnerGrant } from '../../helpers/conversation-grant'
 import { turnDeps } from '../../helpers/turn-deps'
@@ -20,26 +20,28 @@ const ORG = oid()
 const OWNER = oid()
 const AGENT_KEY = 'agent-1'
 const appConfig = { aiBackend: 'http://ai.test', jwtSecret: 'test-jwt-secret', scopedJwtSecret: 'test-scoped-secret' } as never
+const CHATS: SessionKindScope = { kind: 'chat' }
+const AGENT_CHATS: SessionKindScope = { kind: 'agent' }
 
-describe('kindFilterOf', () => {
+describe('kindScopeOf', () => {
   beforeEach(() => registerAppUpstreams(appConfig))
   afterEach(() => registerUpstreams({}))
   afterEach(() => sinon.restore())
 
-  it('is the handler’s own filter when no guard ran, or the guard set none', () => {
-    expect(kindFilterOf({}, EXCLUDE_AGENT)).to.equal(EXCLUDE_AGENT)
+  it('is the handler’s own kind when no guard ran, or the guard set none', () => {
+    expect(kindScopeOf({}, CHATS)).to.equal(CHATS)
     const req = withOwnerGrant({ params: { conversationId: String(oid()) }, user: { userId: OWNER, orgId: ORG } })
-    expect(kindFilterOf(req, ONLY_AGENT)).to.equal(ONLY_AGENT)
+    expect(kindScopeOf(req, AGENT_CHATS)).to.equal(AGENT_CHATS)
   })
 
-  it('is the guard’s filter when it set one', () => {
+  it('is the guard’s kind when it set one', () => {
     const req = withOwnerGrant({ params: { conversationId: String(oid()) }, user: { userId: OWNER, orgId: ORG } })
-    setConversationContext(req as never, { ...conversationContextOf(req as never), kindFilter: { sessionType: 'agent' } })
-    expect(kindFilterOf(req, EXCLUDE_AGENT)).to.deep.equal({ sessionType: 'agent' })
+    setConversationContext(req as never, { ...conversationContextOf(req as never), kindScope: { kind: 'agent' } })
+    expect(kindScopeOf(req, CHATS)).to.deep.equal({ kind: 'agent' })
   })
 
   describe('the handlers that read their conversation by kind honour it', () => {
-    /** A conversation stored under the other kind: the route's own filter cannot see it. */
+    /** A conversation stored under the other kind: the route's own kind cannot see it. */
     const world = (storedAs: 'chat' | 'agent') => {
       const store = new InMemoryChatStore()
       const ai = new FakeAIBackend()
@@ -50,7 +52,7 @@ describe('kindFilterOf', () => {
       const bot = store.addMessage(session, { messageType: 'bot_response', content: 'a' })
       return { store, ai, session, botId: String(bot._id) }
     }
-    const request = (w: ReturnType<typeof world>, agentRoute: boolean, kindFilter: object | undefined, extra: Record<string, unknown> = {}) => {
+    const request = (w: ReturnType<typeof world>, agentRoute: boolean, kindScope: SessionKindScope | undefined, extra: Record<string, unknown> = {}) => {
       const req = withOwnerGrant({
         headers: { authorization: 'Bearer token' },
         params: { conversationId: String(w.session._id), messageId: w.botId, ...(agentRoute && { agentKey: AGENT_KEY }) },
@@ -60,7 +62,7 @@ describe('kindFilterOf', () => {
         context: {},
         ...extra,
       })
-      if (kindFilter) setConversationContext(req as never, { ...conversationContextOf(req as never), kindFilter })
+      if (kindScope) setConversationContext(req as never, { ...conversationContextOf(req as never), kindScope })
       return req
     }
     const call = async (handler: (req: never, res: never, next: never) => unknown, req: unknown) => {
@@ -75,9 +77,9 @@ describe('kindFilterOf', () => {
       ['getConversationById', false, controller.getConversationById(appConfig)],
       ['getAgentConversationById', true, controller.getAgentConversationById(appConfig)],
     ] as const) {
-      it(`${name} opens the other kind only through the guard’s filter`, async () => {
+      it(`${name} opens the other kind only through the guard’s kind`, async () => {
         const w = world(agentRoute ? 'chat' : 'agent')
-        const other = { sessionType: agentRoute ? 'chat' : 'agent' }
+        const other = agentRoute ? CHATS : AGENT_CHATS
         const own = await call(handler as never, request(w, agentRoute, undefined))
         expect(own.next.firstCall?.args[0]?.statusCode, 'the route’s own kind').to.equal(404)
         const guarded = await call(handler as never, request(w, agentRoute, other))
@@ -86,12 +88,12 @@ describe('kindFilterOf', () => {
       })
     }
 
-    it('cancelConversationStream finds the other kind only through the guard’s filter', async () => {
+    it('cancelConversationStream finds the other kind only through the guard’s kind', async () => {
       const w = world('agent')
       w.ai.reply(/\/api\/v1\/chat\/cancel$/, 200, { cancelled: true })
       const own = await call(controller.cancelConversationStream(appConfig) as never, request(w, false, undefined, { body: { runId: 'run-1' } }))
       expect(own.next.firstCall?.args[0]?.statusCode).to.equal(404)
-      const guarded = await call(controller.cancelConversationStream(appConfig) as never, request(w, false, { sessionType: 'agent' }, { body: { runId: 'run-1' } }))
+      const guarded = await call(controller.cancelConversationStream(appConfig) as never, request(w, false, AGENT_CHATS, { body: { runId: 'run-1' } }))
       expect(guarded.next.called).to.equal(false)
       expect(guarded.res.jsonBody).to.deep.equal({ cancelled: true })
     })
@@ -100,9 +102,9 @@ describe('kindFilterOf', () => {
       ['regenerateAnswers', false, controller.regenerateAnswers(appConfig, turnDeps())],
       ['regenerateAgentAnswers', true, controller.regenerateAgentAnswers(appConfig, turnDeps())],
     ] as const) {
-      it(`${name} regenerates in the other kind only through the guard’s filter`, async () => {
+      it(`${name} regenerates in the other kind only through the guard’s kind`, async () => {
         const w = world(agentRoute ? 'chat' : 'agent')
-        const other = { sessionType: agentRoute ? 'chat' : 'agent' }
+        const other = agentRoute ? CHATS : AGENT_CHATS
         await call(handler as never, request(w, agentRoute, undefined))
         expect(w.ai.streamCalls, 'the route’s own kind finds nothing to regenerate').to.deep.equal([])
         const guarded = call(handler as never, request(w, agentRoute, other))

@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { MongoTx } from '../../../../src/libs/repositories/mongo';
+import { openOutboxInserts } from '../../../../src/libs/repositories/outbox/mongo';
 import { once } from 'events';
 import { expect } from 'chai';
 import sinon from 'sinon';
@@ -6,7 +8,6 @@ import mongoose from 'mongoose';
 import {
   OutboxDispatcher,
   OutboxInsertStream,
-  openOutboxInserts,
   wakeOutbox,
 } from '../../../../src/libs/services/outbox/outbox.dispatcher';
 import { OutboxEvent } from '../../../../src/libs/repositories/outbox/schema/outbox.schema';
@@ -109,7 +110,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       try {
         await session.withTransaction(async () => {
           await OutboxEvent.create([doc(key)], { session });
-          wakeOutbox(session);
+          wakeOutbox(new MongoTx(session));
           // Still uncommitted: nothing can be claimed yet, and the wake waits.
           await sleep(100);
           expect(published.map((p) => p.key)).to.not.include(key);

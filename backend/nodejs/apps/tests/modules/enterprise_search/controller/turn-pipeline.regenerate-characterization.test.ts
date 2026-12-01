@@ -52,7 +52,8 @@ const expected = (extended: boolean) => {
         event: 'RUN_FINISHED',
         resultKeys: ['conversation', 'meta', 'recordsUsed'],
         recordsUsed: 0,
-        conversation: { status: 'Complete', rev: extended ? 2 : 1, activeRunHeld: extended },
+        // The session as the turn read it: a store hands out a copy, so the change stamps the turn takes later do not show here.
+        conversation: { status: 'Complete', rev: extended ? 1 : 0, activeRunHeld: extended },
         message: { messageType: 'bot_response', content: 'Regenerated.', keys: extended ? ['requestedBy', 'inReplyTo', 'runId'] : ['requestedBy', 'inReplyTo'] },
       },
     ],

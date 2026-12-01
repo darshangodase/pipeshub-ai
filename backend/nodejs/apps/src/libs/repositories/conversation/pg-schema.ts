@@ -117,6 +117,24 @@ export const shapeTool = (t: unknown): Obj =>
 export const shapeReasoning = (t: unknown): Obj =>
   pick(t, ['messageId', 'turnIndex', 'content']);
 
+/** A tool the requester could not use on a turn, as its schema keeps it (no id of its own). */
+export function shapeUnavailableTool(t: unknown): Obj {
+  const out = pick(t, [
+    'kind',
+    'instanceId',
+    'displayName',
+    'name',
+    'problem',
+    'authMode',
+    'sharedCredential',
+    'userCanConnect',
+    'needed',
+  ]);
+  out.sharedCredential ??= false;
+  out.userCanConnect ??= false;
+  return out;
+}
+
 export function shapeFeedback(f: unknown): Obj {
   const v = isObj(f) ? f : {};
   const out = pick(v, [

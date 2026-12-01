@@ -366,8 +366,7 @@ function stubThenableFindOne(model: any, resolveValue: any): sinon.SinonStub {
 /** Session + message lookups used by `performFeedbackUpdate`. */
 function stubFeedbackLookups(sessionDoc: any, messageDoc: any) {
   stubThenableFindOne(ChatSession, sessionDoc)
-  restoreIfStubbed(ChatSessionMessage, 'findOne')
-  sinon.stub(ChatSessionMessage, 'findOne').resolves(messageDoc)
+  stubThenableFindOne(ChatSessionMessage, messageDoc)
 }
 
 /**
@@ -2384,7 +2383,7 @@ describe('Enterprise Search Controller', () => {
       expect(next.called).to.be.false
       expect(res.status.calledWith(200)).to.be.true
       const saved = update.firstCall.args[1] as any
-      expect(shape(saved.sharedWith)).to.deep.equal([...preserved(), VALID_OID3, VALID_OID2])
+      expect(shape(saved.$set.sharedWith)).to.deep.equal([...preserved(), VALID_OID3, VALID_OID2])
       expect(saved.$inc).to.deep.equal({ aclVersion: 1 })
     })
 
@@ -2401,7 +2400,7 @@ describe('Enterprise Search Controller', () => {
       expect(next.called).to.be.false
       expect(res.status.calledWith(200)).to.be.true
       const saved = update.firstCall.args[1] as any
-      expect(shape(saved.sharedWith)).to.deep.equal([...preserved(), VALID_OID3])
+      expect(shape(saved.$set.sharedWith)).to.deep.equal([...preserved(), VALID_OID3])
       expect(saved.$inc).to.deep.equal({ aclVersion: 1 })
     })
   })
@@ -2708,10 +2707,7 @@ describe('Enterprise Search Controller', () => {
       // performFeedbackUpdate does a bare `await ChatSession.findOne(query, null, opts)`
       // (no .exec()) — stubThenableFindOne matches that call shape.
       const findOne = stubThenableFindOne(ChatSession, mockConversation)
-      restoreIfStubbed(ChatSessionMessage, 'findOne')
-      sinon.stub(ChatSessionMessage, 'findOne').resolves(
-        createMockMessageDoc({ _id: messageId, messageType: 'bot_response' }),
-      )
+      stubThenableFindOne(ChatSessionMessage, createMockMessageDoc({ _id: messageId, messageType: 'bot_response' }))
       restoreIfStubbed(ChatSessionMessage, 'findOneAndUpdate')
       const feedbackUpdate = sinon.stub(ChatSessionMessage, 'findOneAndUpdate').resolves(
         createMockMessageDoc({ _id: messageId, feedback: [{ rating: 'positive' }] }),
@@ -8885,8 +8881,9 @@ describe('Enterprise Search Controller', () => {
       const mockConversation = { _id: VALID_OID, isArchived: false }
       stubMongooseFind(ChatSession, 'findOne', mockConversation)
 
-      const execStub = sinon.stub().resolves(null)
-      sinon.stub(ChatSession, 'findByIdAndUpdate').returns({ exec: execStub } as any)
+      // The archive write matches nothing.
+      restoreIfStubbed(ChatSession, 'findOneAndUpdate')
+      const write = sinon.stub(ChatSession, 'findOneAndUpdate').resolves(null)
 
       const req = createMockRequest({
         params: { conversationId: VALID_OID },
@@ -8897,7 +8894,9 @@ describe('Enterprise Search Controller', () => {
 
       await archiveConversation(req, res, next)
 
+      expect(write.calledOnce).to.be.true
       expect(next.calledOnce).to.be.true
+      expect(next.firstCall.args[0].message).to.equal('Failed to archive conversation')
     })
   })
 
@@ -9816,10 +9815,10 @@ describe('Enterprise Search Controller', () => {
 
       expectRefusedWithoutStartingARun(res, executeStream)
       expect(markFailed.called).to.be.false
-      const filter = (searchUtils.reserveRun as sinon.SinonStub).firstCall.args[0]
-      expect(String(filter._id)).to.equal(VALID_OID)
-      expect(String(filter.orgId)).to.equal(VALID_OID2)
-      expect(String(filter.userId)).to.equal(VALID_OID)
+      const ref = (searchUtils.reserveRun as sinon.SinonStub).firstCall.args[0]
+      expect(String(ref.id)).to.equal(VALID_OID)
+      expect(String(ref.orgId)).to.equal(VALID_OID2)
+      expect(String(ref.userId)).to.equal(VALID_OID)
     })
 
     it('addMessageStreamToAgentConversation refuses the message and never starts a second run', async () => {

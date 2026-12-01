@@ -14,6 +14,7 @@ import type {
   ClaimOptions,
   NewOutboxEvent,
   OutboxEventRow,
+  OutboxInsertStreamOpener,
   OutboxRepository,
   OutboxStatus,
 } from './types';
@@ -72,6 +73,16 @@ const idOf = (id: string): string | undefined =>
   /^\d{1,18}$/.test(id) ? id : undefined;
 
 export class PgOutboxRepository implements OutboxRepository, Importable {
+  /** Rows other instances insert are found by the dispatcher's tick. */
+  insertStream(): OutboxInsertStreamOpener | undefined {
+    return undefined;
+  }
+
+  /** A unit of work's end is not reported here: the wake runs now, and a row not yet committed waits for the tick. */
+  onceWritten(_tx: Tx | undefined, fn: () => void): void {
+    fn();
+  }
+
   /** The migration copy: documents as they were stored (see ./pg-import.ts). */
   importBatch(
     _collection: string,

@@ -15,6 +15,8 @@ import { MongoService } from '../../src/libs/services/mongo.service';
 import { MongoUnitOfWork } from '../../src/libs/repositories/mongo';
 import { MongoConversationRepository } from '../../src/libs/repositories/conversation/mongo';
 import { describeConversationContract } from './contract/conversation.contract';
+import { describeScopedConversationContract, rowConditionOnly } from './contract/conversation-scoped.contract';
+import { registerEditionCompilers } from '../../src/libs/repositories/conversation/scope';
 import {
   Fold,
   closureFromStored,
@@ -56,8 +58,18 @@ describe('MongoConversationRepository against a real MongoDB', function () {
     repo: new MongoConversationRepository(),
     uow: new MongoUnitOfWork(rsAvailable),
     transactional: rsAvailable,
-    answerShares: true,
     newId: () => new mongoose.Types.ObjectId().toHexString(),
+  });
+
+  describe("the chat handlers' use cases", () => {
+    describeScopedConversationContract({
+      repo: new MongoConversationRepository(),
+      newId: () => new mongoose.Types.ObjectId().toHexString(),
+      withRowCondition: () => {
+        registerEditionCompilers('mongo', rowConditionOnly((e) => ({ content: { $ne: e.contentIsNot } })));
+        return () => registerEditionCompilers('mongo', undefined);
+      },
+    });
   });
 
   it('clearing the share link removes the stored field', async () => {

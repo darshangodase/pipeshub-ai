@@ -31,6 +31,8 @@ import Citation from '../../../../src/modules/enterprise_search/schema/citation.
 import { ChatSession } from '../../../../src/modules/enterprise_search/schema/chat.session.schema'
 import { ChatSessionMessage } from '../../../../src/modules/enterprise_search/schema/chat.session.message.schema'
 import { Users } from '../../../../src/modules/user_management/schema/users.schema'
+import type { SessionRef } from '../../../../src/libs/repositories/conversation'
+import type { Tx } from '../../../../src/libs/repositories/uow'
 import type {
   IAIModel,
   IAIResponse,
@@ -52,8 +54,8 @@ interface FakeConversation {
 }
 
 interface InsertedMessage {
-  sessionId: mongoose.Types.ObjectId
-  orgId: mongoose.Types.ObjectId
+  sessionId: string
+  orgId: string
   seq: number
   messageType: string
   content: string
@@ -78,6 +80,9 @@ const makeConversation = (overrides: Partial<FakeConversation> = {}): FakeConver
 
 const asDoc = (conversation: FakeConversation): IChatSessionDocument =>
   conversation as unknown as IChatSessionDocument
+
+/** A unit of work on the document store whose driver session is `session`. */
+const txOf = (session: unknown): Tx => ({ store: 'mongo', session }) as Tx
 
 const at = <T>(items: readonly T[], index = 0): T => {
   const item = items[index]
@@ -184,7 +189,7 @@ describe('Saving chat answers (enterprise search utils)', () => {
       sinon.stub(ChatSessionMessage, 'findOne').resolves({ sessionId: 's', orgId: 'o', seq: 3 } as never)
       sinon.stub(ChatSession, 'findOneAndUpdate').resolves({ rev: 1 } as never)
       const replace = sinon.stub(ChatSessionMessage, 'findOneAndReplace').resolves({} as never)
-      await savePartialConversation(asDoc(makeConversation()), text, null, { replaceMessageId: id })
+      await savePartialConversation(asDoc(makeConversation()), text, undefined, { replaceMessageId: id })
       assertClean((replace.firstCall.args[1] as IMessage).content)
     })
 
@@ -297,8 +302,8 @@ describe('Saving chat answers (enterprise search utils)', () => {
       const { allocate } = stubAppend(3)
 
       expect(await allocateSeq(sessionId, 3)).to.equal(3)
-      const [filter, update] = allocate.firstCall.args as [{ _id: mongoose.Types.ObjectId }, { $inc: { nextSeq: number } }]
-      expect(filter).to.deep.equal({ _id: sessionId })
+      const [filter, update] = allocate.firstCall.args as [{ _id: string }, { $inc: { nextSeq: number } }]
+      expect(filter).to.deep.equal({ _id: sessionId.toString() })
       expect(update.$inc.nextSeq).to.equal(3)
     })
   })
@@ -320,21 +325,21 @@ describe('Saving chat answers (enterprise search utils)', () => {
           asDoc(conversation),
           answer({ citations: oneCitation() }),
           orgId,
-          mongoSession,
+          txOf(mongoSession),
           { modelKey: 'k2', modelName: 'm2', modelProvider: 'p2', chatMode: 'deep', modelFriendlyName: 'Model Two' },
         )) as { title: string; messages: Array<{ content: string; citations: Array<{ citationData?: { metadata: { orgId: string } } }> }> }
 
         expect(citationSave.firstCall.args[1]).to.deep.equal({ session: mongoSession })
         const [docs, options] = insert.firstCall.args as [InsertedMessage[], { session: unknown }]
         expect(options.session).to.equal(mongoSession)
-        expect(at(docs).sessionId).to.equal(conversation._id)
-        expect(at(docs).orgId).to.equal(conversation.orgId)
+        expect(at(docs).sessionId).to.equal(String(conversation._id))
+        expect(at(docs).orgId).to.equal(String(conversation.orgId))
         expect(at(docs).seq).to.equal(12)
         expect(at(docs).content).to.equal('Ship the connector in Q4.')
         expect(conversation.status).to.equal(CONVERSATION_STATUS.COMPLETE)
         expect(conversation.modelInfo).to.include({ modelKey: 'k2', modelFriendlyName: 'Model Two' })
         const [filter, change, updateOptions] = update.firstCall.args as [Record<string, unknown>, { $set: Record<string, unknown> }, unknown]
-        expect(filter).to.deep.equal({ _id: conversation._id, isDeleted: false })
+        expect(filter).to.deep.equal({ _id: String(conversation._id), isDeleted: false })
         expect(change.$set).to.include({ status: CONVERSATION_STATUS.COMPLETE, 'modelInfo.modelKey': 'k2', 'modelInfo.chatMode': 'deep' })
         expect(updateOptions).to.deep.equal({ session: mongoSession })
         expect(response.title).to.equal('Roadmap')
@@ -374,7 +379,7 @@ describe('Saving chat answers (enterprise search utils)', () => {
           stubAppend(3)
           const update = stubSessionUpdate()
 
-          await save(asDoc(conversation), answer(), 'org', null, modelInfo, { requestedBy })
+          await save(asDoc(conversation), answer(), 'org', undefined, modelInfo, { requestedBy: String(requestedBy) })
 
           const [, change] = update.firstCall.args as [unknown, { $set: Record<string, unknown> }]
           const written = Object.keys(change.$set).filter((field) => field.startsWith('modelInfo'))
@@ -406,7 +411,7 @@ describe('Saving chat answers (enterprise search utils)', () => {
       stubAppend(2)
       stubSessionUpdate(0)
 
-      await markAgentConversationFailed(asDoc(conversation), 'failed', null, 'llm_error')
+      await markAgentConversationFailed(asDoc(conversation), 'failed', undefined, 'llm_error')
 
       expect(conversation.status).to.equal(CONVERSATION_STATUS.FAILED)
       expect(at(conversation.conversationErrors).errorType).to.equal('llm_error')
@@ -440,7 +445,7 @@ describe('Saving chat answers (enterprise search utils)', () => {
       const { insert } = stubAppend(5)
       const approved = { type: 'tool_call' as const, toolCallId: 'approved_1', toolName: 'x', status: 'completed' as const, approved: true }
 
-      await savePartialConversation(asDoc(conversation), 'Created', null, { parts: [approved] })
+      await savePartialConversation(asDoc(conversation), 'Created', undefined, { parts: [approved] })
 
       expect(at(insert.firstCall.args[0] as InsertedMessage[]).parts).to.deep.equal([approved])
     })
@@ -463,7 +468,7 @@ describe('Saving chat answers (enterprise search utils)', () => {
   describe('reserveRun / releaseRun', () => {
     const ORG = new mongoose.Types.ObjectId()
     const USER = new mongoose.Types.ObjectId()
-    const mine = (id: unknown): Record<string, unknown> => ({ _id: id, orgId: ORG, userId: USER, isDeleted: false })
+    const mine = (id: unknown): SessionRef => ({ id: String(id), orgId: String(ORG), userId: String(USER) })
 
     let store: InMemoryChatStore
     const addThread = (fields: Record<string, unknown> = {}): ReturnType<InMemoryChatStore['addSession']> =>
@@ -490,7 +495,7 @@ describe('Saving chat answers (enterprise search utils)', () => {
     it('returns null for a thread the caller does not own, and leaves it alone', async () => {
       const thread = addThread({ status: CONVERSATION_STATUS.COMPLETE })
 
-      const reservation = await reserveRun({ ...mine(thread._id), userId: new mongoose.Types.ObjectId() })
+      const reservation = await reserveRun({ ...mine(thread._id), userId: String(new mongoose.Types.ObjectId()) })
 
       expect(reservation).to.equal(null)
       expect(thread.status).to.equal(CONVERSATION_STATUS.COMPLETE)

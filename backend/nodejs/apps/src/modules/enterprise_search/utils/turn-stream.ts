@@ -1,15 +1,12 @@
 import { Readable } from 'stream';
 import { Response } from 'express';
-import { Types } from 'mongoose';
 import { Logger } from '../../../libs/services/logger.service';
 import { GatewayTimeoutError } from '../../../libs/errors/http.errors';
 import {
   IAIModel,
   IAIResponse,
   IChatSessionDocument,
-  IChatSessionMessageDocument,
 } from '../types/conversation.interfaces';
-import { ICitation } from '../schema/citation.schema';
 import { LeaseLostError } from '../services/conversation/turn/run-lease';
 import { TurnGate } from '../services/conversation/turn/turn-gate';
 import {
@@ -55,12 +52,15 @@ import {
   saveCompletedTurn,
   savePartialConversation,
   searchDegradedMeta,
+  sessionObject,
+  StoredCitation,
   StreamFrame,
   turnViewerId,
 } from './utils';
 import { stripModelAuthoredMarkers } from './answer-markers';
 import { StreamRelay } from './relay-events';
 import { withoutLabelFields } from '../services/conversation/privacy/label';
+import type { MessageDto } from '../../../libs/repositories/conversation';
 
 const logger = Logger.getInstance({ service: 'Turn stream' });
 
@@ -651,7 +651,7 @@ export interface TurnStreamOptions {
   res: Response;
   requestId?: string;
   startTime: number;
-  orgId: Types.ObjectId | string;
+  orgId: { toString(): string } | string;
   conversation: IChatSessionDocument;
   run: TurnRun;
   gate: TurnGate;
@@ -661,7 +661,7 @@ export interface TurnStreamOptions {
   /** Which custom events are stored as cards, and how the answering agent is named on the final frame. */
   extension?: TurnStreamExtension;
   /** The question this turn answers, the first row of a turn-only final frame. */
-  question: IChatSessionMessageDocument;
+  question: MessageDto;
   /** Which rows the final frame carries, as the request asked (`streamFrameOf`). */
   frame: StreamFrame;
   /**
@@ -749,9 +749,9 @@ export class TurnStreamPump {
   private untrack?: () => void;
   private watchdog?: RunWatchdog;
   /** Cards this turn stored, for a turn-only final frame. */
-  private readonly cards: IChatSessionMessageDocument[] = [];
+  private readonly cards: MessageDto[] = [];
   /** Set once the answer's write committed: from then on the turn is never marked failed. */
-  private saved?: { answer: Frame; citations: ICitation[] };
+  private saved?: { answer: Frame; citations: StoredCitation[] };
   private live?: LiveAnswer;
   /** Decides what of each AI-backend frame the browser gets. */
   private readonly relay = new StreamRelay(
@@ -940,7 +940,7 @@ export class TurnStreamPump {
     return mark(
       this.o.conversation,
       message,
-      null,
+      undefined,
       errorType,
       stack,
       undefined,
@@ -1098,13 +1098,8 @@ export class TurnStreamPump {
     this.enqueue(
       `Failed to persist ${toolName} tool_call message`,
       async () => {
-        const stored = await turnWrite(run, null, (dbSession) =>
-          appendMessages(
-            conversation._id,
-            conversation.orgId,
-            [card],
-            dbSession,
-          ),
+        const stored = await turnWrite(run, undefined, (tx) =>
+          appendMessages(conversation._id, conversation.orgId, [card], tx),
         );
         if (this.o.frame === 'turn') this.cards.push(...stored);
       },
@@ -1113,9 +1108,7 @@ export class TurnStreamPump {
 
   /** What this turn stored before its answer: its question, then its cards. */
   private turnRows(): Frame[] {
-    return [this.o.question, ...this.cards].map(
-      (row) => row.toObject() as Frame,
-    );
+    return [this.o.question, ...this.cards].map((row) => ({ ...row }));
   }
 
   private async onEnd(): Promise<void> {
@@ -1226,7 +1219,7 @@ export class TurnStreamPump {
   /** The answer is stored but its frame failed: the turn stands, and the browser gets this turn's rows alone. */
   private async finishSaved(
     error: unknown,
-    saved: { answer: Frame; citations: ICitation[] },
+    saved: { answer: Frame; citations: StoredCitation[] },
   ): Promise<Finish> {
     const { conversation, run, requestId } = this.o;
     logger.error('Failed to send the saved answer; sending this turn alone', {
@@ -1238,10 +1231,10 @@ export class TurnStreamPump {
     try {
       frame = this.finishedFrame(
         (await attachPopulatedCitations(
-          conversation.toObject(),
+          sessionObject(conversation),
           [...this.turnRows(), saved.answer],
           saved.citations,
-          null,
+          undefined,
           turnViewerId(run, conversation),
           'turn',
         )) as Frame,
@@ -1348,7 +1341,10 @@ export class TurnStreamPump {
           streamed.text,
           streamed.parts,
         ) ?? streamed;
-      await savePartialConversation(conversation, text, null, { run, parts });
+      await savePartialConversation(conversation, text, undefined, {
+        run,
+        parts,
+      });
       this.o.streamRun?.end(ending);
     } catch (error: unknown) {
       this.o.streamRun?.end({ kind: 'failed', error });

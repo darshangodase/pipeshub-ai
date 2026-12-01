@@ -104,7 +104,7 @@ describe('hot session document', () => {
       const logged = (['error', 'warn', 'info', 'debug'] as const).map((level) => sinon.stub(Logger.prototype, level))
       const { store, session, doc } = world()
 
-      await markConversationFailed(doc, 'It failed', null, 'internal_error', 'Error: boom\n    at handler.ts:1')
+      await markConversationFailed(doc, 'It failed', undefined, 'internal_error', 'Error: boom\n    at handler.ts:1')
 
       const errors = store.session(session._id)?.toObject().conversationErrors as Array<{ stack?: string }>
       expect(errors[0]?.stack).to.equal(undefined)

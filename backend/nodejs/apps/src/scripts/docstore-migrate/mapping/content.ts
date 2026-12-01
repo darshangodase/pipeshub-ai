@@ -130,8 +130,11 @@ const projects: CollectionMapping = {
   orgPath: 'orgId',
   orgCol: 'org_id',
   versionCol: 'version',
+  extension: 'project',
   fields: [
     ORG,
+    // The fields a build's own schema adds (none in the default build).
+    { col: 'ext', path: '', type: 'ext' },
     { col: 'user_id', path: 'userId', type: 'oid' },
     { col: 'name', path: 'name', type: 'text' },
     { col: 'description', path: 'description', type: 'text' },

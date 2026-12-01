@@ -1228,6 +1228,69 @@ export function describeIdentityContract(fx: IdentityFixture): void {
       expect(await users.listSummariesByIds(other, [a._id])).to.deep.equal([]);
     });
 
+    it('listPeopleByIds returns only the named fields of live people of the organisation', async () => {
+      const [org, other] = [await fx.newOrg(), await fx.newOrg()];
+      const a = await person(org, { firstName: 'Ina', lastName: 'Quell' });
+      const gone = await person(org);
+      await users.markDeleted(org, gone._id);
+      const o = await person(other);
+      expect(await users.listPeopleByIds(org, [], 'names')).to.deep.equal([]);
+      const names = await users.listPeopleByIds(org, [a._id, gone._id, o._id], 'names');
+      expect(names).to.deep.equal([{ _id: a._id, fullName: a.fullName, firstName: 'Ina', lastName: 'Quell' }]);
+      const withEmail = await users.listPeopleByIds(org, [a._id], 'namesAndEmail');
+      expect(withEmail).to.deep.equal([{ _id: a._id, fullName: a.fullName, firstName: 'Ina', lastName: 'Quell', email: a.email }]);
+      const [entry] = await users.listPeopleByIds(org, [a._id], 'directory');
+      expect(entry).to.include({ _id: a._id, email: a.email, firstName: 'Ina', lastName: 'Quell' });
+      expect(entry).to.not.have.any.keys('hasLoggedIn', 'role', 'orgId');
+      expect(await users.listPeopleByIds(other, [a._id], 'names')).to.deep.equal([]);
+    });
+
+    it('searchPeople: every token starts a name part, a word of the full name or the email; one rank at a time', async () => {
+      const [org, other] = [await fx.newOrg(), await fx.newOrg()];
+      const first = await person(org, { firstName: 'Mara', lastName: 'Vance', fullName: 'Mara Vance' });
+      const last = await person(org, { firstName: 'Omar', lastName: 'Marsh', fullName: 'Omar Marsh' });
+      const byEmail = await users.create(org, { email: email('mar'), firstName: 'Lena', lastName: 'Ortiz', fullName: 'Lena Ortiz' });
+      await person(org, { firstName: 'Marek', fullName: 'Marek Off', isDisabled: true });
+      await users.create(org, { email: svcEmail(org), kind: 'service', firstName: 'Marla', fullName: 'Marla Bot' });
+      const gone = await person(org, { firstName: 'Marco', fullName: 'Marco Gone' });
+      await users.markDeleted(org, gone._id);
+      await person(other, { firstName: 'Mary', fullName: 'Mary Elsewhere' });
+      const ids = async (tokens: string[], rank: 0 | 1 | 2, except: string[] = [], limit = 10) =>
+        (await users.searchPeople(org, tokens, rank, except, limit)).map((r) => r._id);
+
+      expect(await ids(['mar'], 0), 'a first name').to.deep.equal([first._id]);
+      expect(await ids(['MAR'], 1), 'another name word').to.deep.equal([last._id]);
+      expect(await ids(['mar'], 2), 'any match, by full name').to.deep.equal([byEmail._id, first._id, last._id]);
+      expect(await ids(['mar', 'van'], 2), 'every token').to.deep.equal([first._id]);
+      expect(await ids(['mar'], 2, [first._id])).to.deep.equal([byEmail._id, last._id]);
+      expect(await ids(['mar'], 2, [], 1)).to.deep.equal([byEmail._id]);
+      expect(await ids(['m.r'], 2), 'typed text is not a pattern').to.deep.equal([]);
+      expect(await ids([], 2), 'no tokens').to.deep.equal([]);
+      expect(await ids(['mar'], 2, [], 0), 'a limit of 0').to.deep.equal([]);
+      const [row] = await users.searchPeople(org, ['vance'], 2, [], 10);
+      expect(row).to.include({ _id: first._id, fullName: 'Mara Vance', firstName: 'Mara', lastName: 'Vance', email: first.email });
+    });
+
+    it('listPeople lists the first active people who joined and have a name, by full name', async () => {
+      const [org, other] = [await fx.newOrg(), await fx.newOrg()];
+      const bea = await person(org, { fullName: 'Bea Ames', hasLoggedIn: true });
+      const cal = await person(org, { fullName: 'Cal Burr', hasLoggedIn: true });
+      await person(org, { fullName: 'Aaron Invited', hasLoggedIn: false });
+      await users.create(org, { email: email(), hasLoggedIn: true });
+      await person(org, { fullName: 'Abe Off', hasLoggedIn: true, isDisabled: true });
+      await users.create(org, { email: svcEmail(org), kind: 'service', fullName: 'Abel Bot', hasLoggedIn: true });
+      const gone = await person(org, { fullName: 'Adam Gone', hasLoggedIn: true });
+      await users.markDeleted(org, gone._id);
+      await person(other, { fullName: 'Ann Elsewhere', hasLoggedIn: true });
+      const ids = async (limit: number, except: string[] = []) => (await users.listPeople(org, limit, except)).map((r) => r._id);
+
+      expect(await ids(10)).to.deep.equal([bea._id, cal._id]);
+      expect(await ids(1)).to.deep.equal([bea._id]);
+      expect(await ids(10, [bea._id])).to.deep.equal([cal._id]);
+      expect(await ids(0)).to.deep.equal([]);
+      expect((await users.listPeople(org, 10, []))[0]).to.include({ _id: bea._id, fullName: 'Bea Ames', email: bea.email });
+    });
+
     it('listWithGroups lists live people with the names and types of their live groups', async () => {
       const org = await fx.newOrg();
       const a = await person(org);

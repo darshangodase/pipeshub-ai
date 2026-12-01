@@ -10,7 +10,7 @@ type Doc = Record<string, unknown>;
 
 /**
  * Copy order: sessions, messages (their rows need the session row), saved searches, citations (nothing references a citation
- * row by key; the owning organisation is the one inside its metadata).
+ * row by key; the owning organisation is the one inside its metadata), the answers' closures (keyed by their own string id).
  */
 
 const lower = (v: unknown): string => String(v).toLowerCase();
@@ -108,8 +108,11 @@ export const chatSessions: CollectionMapping = {
   orgCol: 'org_id',
   versionCol: 'version',
   nullsCol: 'nulls',
+  extension: 'session',
   fields: [
     { col: 'org_id', path: 'orgId', type: 'oid' },
+    // The fields a build's own schema adds (none in the default build).
+    { col: 'ext', path: '', type: 'ext' },
     {
       col: 'session_type',
       path: 'sessionType',
@@ -165,6 +168,9 @@ export const chatSessions: CollectionMapping = {
     { col: 'harness_ledger', path: 'harnessLedger', type: 'json' },
     { col: 'erasure_requested_at', path: 'erasureRequestedAt', type: 'bigint' },
     { col: 'harness_seen', path: 'harnessSeen', type: 'json' },
+    { col: 'project_visible_at', path: 'projectVisibleAt', type: 'date' },
+    { col: 'failed_run_by', path: 'failedRunBy', type: 'oid' },
+    { col: 'rev', path: 'rev', type: 'int', readAbsentAs: 0 },
     { col: 'created_at', path: 'createdAt', type: 'date' },
     { col: 'updated_at', path: 'updatedAt', type: 'date' },
   ],
@@ -236,8 +242,11 @@ export const chatSessionMessages: CollectionMapping = {
   idCol: 'id',
   orgPath: 'orgId',
   orgCol: 'org_id',
+  extension: 'message',
   fields: [
     { col: 'org_id', path: 'orgId', type: 'oid' },
+    // The fields a build's own schema adds (none in the default build).
+    { col: 'ext', path: '', type: 'ext' },
     { col: 'session_id', path: 'sessionId', type: 'oid' },
     { col: 'seq', path: 'seq', type: 'int' },
     { col: 'message_type', path: 'messageType', type: 'text' },
@@ -269,6 +278,17 @@ export const chatSessionMessages: CollectionMapping = {
     { col: 'consent', path: 'consent', type: 'json' },
     jsonArray('consent_to', 'consentTo'),
     jsonArray('share_requests', 'shareRequests'),
+    // The change stamp, who wrote and asked each row, the run that wrote it, and a removed row's marker.
+    { col: 'change_rev', path: 'changeRev', type: 'int' },
+    { col: 'removed_at', path: 'removedAt', type: 'date' },
+    { col: 'removed_by', path: 'removedBy', type: 'oid' },
+    { col: 'author_user_id', path: 'authorUserId', type: 'oid' },
+    { col: 'requested_by', path: 'requestedBy', type: 'oid' },
+    { col: 'in_reply_to', path: 'inReplyTo', type: 'oid' },
+    { col: 'run_id', path: 'runId', type: 'text' },
+    { col: 'answer_match_type', path: 'answerMatchType', type: 'text' },
+    { col: 'error_code', path: 'errorCode', type: 'text' },
+    { col: 'unavailable_tools', path: 'unavailableTools', type: 'json' },
   ],
   derived: [],
   // An answer with no confidence is saved with `confidence: null` (the legacy chat and the durable projection both; R48MIGFIX-1):
@@ -293,55 +313,11 @@ export const chatSessionMessages: CollectionMapping = {
       },
     },
   ],
-  // A removed row is kept as an emptied marker, so a reader that holds it learns it is gone; the PostgreSQL store keeps
-  // no markers, and a moved chat is read whole.
-  skip: (doc) =>
-    doc.removedAt !== undefined && doc.removedAt !== null
-      ? 'a removed row (an emptied marker); the PostgreSQL store keeps no markers'
-      : null,
   dropped: [
-    {
-      path: 'requestedBy',
-      reason:
-        'who asked the run behind an answer or error (a reader is shown only the failures of runs they asked); the PostgreSQL store keeps no such column, and a moved row reads as one written there',
-    },
-    {
-      path: 'inReplyTo',
-      reason:
-        'the question an answer answers; the PostgreSQL store keeps no such column',
-    },
-    {
-      path: 'removedAt',
-      reason: 'a row that has it is not copied (see skip)',
-    },
-    {
-      path: 'removedBy',
-      reason: 'a row that has it is not copied (see skip)',
-    },
-    {
-      path: 'authorUserId',
-      reason:
-        'messages keep no author column; a chat is shared with its readers whole',
-    },
     {
       path: 'sourceRecordIds',
       reason:
         'messages keep no source-record list; the citations hold the records',
-    },
-    {
-      path: 'changeRev',
-      reason:
-        "a row's change stamp from its chat's counter; the PostgreSQL store keeps none, and a moved chat is read whole",
-    },
-    {
-      path: 'answerMatchType',
-      reason:
-        'marks a capability card answer for display; the PostgreSQL store keeps none, and the card reads as an answer',
-    },
-    {
-      path: 'unavailableTools',
-      reason:
-        'the tools the asker could not use on a turn, shown under it; the PostgreSQL store keeps none',
     },
   ],
 };
@@ -410,11 +386,40 @@ export const citations: CollectionMapping = {
   derived: ['org_id', 'record_id', 'record_name'],
 };
 
+/** The reader check's closures of answer versions, by `rowId@ver` (a string id), copied whole. */
+export const chatAnswerClosures: CollectionMapping = {
+  collection: 'chatAnswerClosures',
+  repository: 'conversation',
+  table: 'conversation.answer_closures',
+  idCol: 'id',
+  orgPath: 'orgId',
+  orgCol: 'org_id',
+  fields: [
+    { col: 'org_id', path: 'orgId', type: 'oid' },
+    { col: 'session_id', path: 'sessionId', type: 'oid' },
+    { col: 'row_id', path: 'rowId', type: 'text' },
+    { col: 'ver', path: 'ver', type: 'text' },
+    { col: 'rev', path: 'rev', type: 'int' },
+    { col: 'self', path: 'self', type: 'json' },
+    { col: 'add', path: 'add', type: 'json' },
+    { col: 'chain', path: 'chain', type: 'json' },
+    { col: 'folded', path: 'folded', type: 'json' },
+    { col: 'size', path: 'size', type: 'int' },
+    { col: 'spans', path: 'spans', type: 'json' },
+    { col: 'pub', path: 'pub', type: 'json' },
+    { col: 'shares', path: 'shares', type: 'json' },
+    { col: 'digest', path: 'digest', type: 'text' },
+    { col: 'at', path: 'at', type: 'date' },
+  ],
+  derived: [],
+};
+
 export const CONVERSATION_MAPPINGS: CollectionMapping[] = [
   chatSessions,
   chatSessionMessages,
   searches,
   citations,
+  chatAnswerClosures,
 ];
 
 export const CONVERSATION_IGNORED: IgnoredCollection[] = [
@@ -427,11 +432,6 @@ export const CONVERSATION_IGNORED: IgnoredCollection[] = [
     collection: 'agentconversations',
     reason:
       'boot migration chat_sessions must have run; preflight is red while they hold documents',
-  },
-  {
-    collection: 'chatAnswerClosures',
-    reason:
-      "the reader check's closures of answer versions; PostgreSQL keeps none and makes them from the labels on each read",
   },
 ];
 

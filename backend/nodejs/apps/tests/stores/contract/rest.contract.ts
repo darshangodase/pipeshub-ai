@@ -388,6 +388,44 @@ export function describeRemainingContract(
       expect(await projects.isLiveWithoutTeamMembers(fx.newId())).to.equal(false);
     });
 
+    it('findLiveInOrg finds a live project of that organisation only', async () => {
+      const [org, other] = [fx.newId(), fx.newId()];
+      const owner = fx.newId();
+      const p = await projects.create(org, owner, { ...base, name: 'InOrg' });
+      expect(await projects.findLiveInOrg(p._id, org)).to.deep.include({ _id: p._id, orgId: org, name: 'InOrg' });
+      expect(await projects.findLiveInOrg(p._id, other)).to.equal(null);
+      expect(await projects.findLiveInOrg(fx.newId(), org)).to.equal(null);
+      await projects.markDeleted(p._id, owner);
+      expect(await projects.findLiveInOrg(p._id, org)).to.equal(null);
+    });
+
+    it('listIdsWithMember lists the projects of the organisation that name the person as a member', async () => {
+      const [org, other] = [fx.newId(), fx.newId()];
+      const owner = fx.newId();
+      const member = fx.newId();
+      const a = await projects.create(org, owner, { ...base, name: 'A' });
+      const b = await projects.create(org, owner, { ...base, name: 'B' });
+      const c = await projects.create(org, owner, { ...base, name: 'C' });
+      const elsewhere = await projects.create(other, owner, { ...base, name: 'D' });
+      await projects.upsertMembers(a._id, [{ principalId: member, principalType: 'user', role: 'viewer' }], owner);
+      await projects.upsertMembers(b._id, [{ principalId: member, principalType: 'user', role: 'editor' }], owner);
+      await projects.upsertMembers(c._id, [{ principalId: 'team-graph-id', principalType: 'team', role: 'viewer' }], owner);
+      await projects.upsertMembers(elsewhere._id, [{ principalId: member, principalType: 'user', role: 'viewer' }], owner);
+      expect((await projects.listIdsWithMember(org, member)).sort()).to.deep.equal([a._id, b._id].sort());
+      expect(await projects.listIdsWithMember(org, owner), 'the owner is not a member row').to.deep.equal([]);
+      expect(await projects.listIdsWithMember(org, fx.newId())).to.deep.equal([]);
+    });
+
+    it('incrementFields with nothing to move changes nothing', async () => {
+      const org = fx.newId();
+      const owner = fx.newId();
+      const p = await projects.create(org, owner, { ...base, name: 'Counted' });
+      const before = await projects.getLive(p._id);
+      await projects.incrementFields([p._id], {});
+      await projects.incrementFields([], {});
+      expect(await projects.getLive(p._id)).to.deep.equal(before);
+    });
+
     it('adds members, changes roles, never stores the owner, and removes by type', async () => {
       const org = fx.newId();
       const owner = fx.newId();

@@ -1,8 +1,5 @@
-import { ClientSession, Types } from 'mongoose';
-import {
-  ChatSessionMessage,
-  NOT_REMOVED,
-} from '../../../schema/chat.session.message.schema';
+import { getConversationRepository } from '../../../../../libs/repositories/conversation';
+import type { Tx } from '../../../../../libs/repositories/uow';
 import { IMessage } from '../../../types/conversation.interfaces';
 
 export interface IConversationHistory {
@@ -11,18 +8,32 @@ export interface IConversationHistory {
    * row's `label`, which names records a reader may not see: for the history's label only, never for a response.
    */
   historyBefore(
-    sessionId: Types.ObjectId | string,
+    sessionId: { toString(): string } | string,
     seq: number,
+<<<<<<< oss
     opts?: { dbSession?: ClientSession | null; withLabels?: boolean },
+||||||| ee-base
+    opts?: { dbSession?: ClientSession | null },
+=======
+    opts?: { tx?: Tx },
+>>>>>>> ee-change
   ): Promise<IMessage[]>;
 }
 
-export class MongoConversationHistory implements IConversationHistory {
+/** The history as the conversation repository stores it. */
+export class ConversationHistory implements IConversationHistory {
   async historyBefore(
-    sessionId: Types.ObjectId | string,
+    sessionId: { toString(): string } | string,
     seq: number,
+<<<<<<< oss
     opts: { dbSession?: ClientSession | null; withLabels?: boolean } = {},
+||||||| ee-base
+    opts: { dbSession?: ClientSession | null } = {},
+=======
+    opts: { tx?: Tx } = {},
+>>>>>>> ee-change
   ): Promise<IMessage[]> {
+<<<<<<< oss
     let query = ChatSessionMessage.find({
       sessionId,
       seq: { $lt: seq },
@@ -35,5 +46,22 @@ export class MongoConversationHistory implements IConversationHistory {
       query = query.session(opts.dbSession);
     }
     return await query.lean().exec();
+||||||| ee-base
+    let query = ChatSessionMessage.find({
+      sessionId,
+      seq: { $lt: seq },
+      ...NOT_REMOVED,
+    }).sort({ seq: 1 });
+    if (opts.dbSession) {
+      query = query.session(opts.dbSession);
+    }
+    return await query.lean().exec();
+=======
+    return (await getConversationRepository().listLiveRowsBefore(
+      String(sessionId),
+      seq,
+      opts.tx,
+    )) as unknown as IMessage[];
+>>>>>>> ee-change
   }
 }

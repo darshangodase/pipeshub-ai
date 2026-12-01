@@ -1,7 +1,6 @@
 import type { TurnLabel } from '../../agent-harness/domain/turn-labels';
 import { resolvedProxyHeaders } from '../../agent-harness/transport/resolved-turn-header';
 import { NextFunction, Response } from 'express';
-import { Types } from 'mongoose';
 import { HTTP_STATUS } from '../../../libs/enums/http-status.enum';
 import { BadRequestError } from '../../../libs/errors/http.errors';
 import {
@@ -116,8 +115,8 @@ const nonStreamingTurn =
 
       await hydrateScopedRequestAsUser(req, appConfig);
       const { userId, orgId } = (req as AuthenticatedUserRequest).user as {
-        userId: Types.ObjectId;
-        orgId: Types.ObjectId;
+        userId: string;
+        orgId: string;
       };
 
       const target = targetOf(req);
@@ -153,8 +152,8 @@ const nonStreamingTurn =
       let run: TurnRun;
       if (mode === 'create') {
         const link = await resolveProjectLink(
-          String(orgId),
-          String(userId),
+          orgId,
+          userId,
           body,
           projectCallerFromRequest(req, appConfig),
         );

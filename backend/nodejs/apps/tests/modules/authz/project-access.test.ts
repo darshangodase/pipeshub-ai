@@ -4,7 +4,7 @@ import sinon from 'sinon';
 import mongoose from 'mongoose';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../../src/libs/errors/http.errors';
 import { Subject } from '../../../src/modules/authz/domain/types';
-import { projectAccessFilter } from '../../../src/modules/authz/loaders/project.loader';
+import { projectAccessFilter as accessClauses } from '../../../src/libs/repositories/project/mongo';
 import { Project } from '../../../src/modules/projects/schema/project.schema';
 import { ProjectServiceAccessAdapter } from '../../../src/modules/projects/services/project-access.adapter';
 import { ProjectService } from '../../../src/modules/projects/services/project.service';
@@ -29,6 +29,9 @@ const project = (overrides: Row = {}): Row => ({
   members: [],
   ...overrides,
 });
+
+const projectAccessFilter = (s: Subject, scope: 'mine' | 'shared' | 'all') =>
+  accessClauses(s.userId, s.teamIds === 'unresolved' ? [] : s.teamIds, scope);
 
 const subject = (teamIds: Subject['teamIds']): Subject => ({
   userId: ME.toString(),
@@ -117,7 +120,8 @@ describe('projects behind IProjectAccessPort', () => {
       const row = project({ members: [{ principalType: 'user', principalId: ME, role: 'viewer' }] });
       const stub = sinon.stub(Project, 'findOne');
       stub.resolves(row as any);
-      expect((await adapter.assertAtLeast(subject([]), String(row._id), 'viewer')) as any).to.equal(row);
+      // The project leaves the repository as a plain row (string ids).
+      expect((await adapter.assertAtLeast(subject([]), String(row._id), 'viewer'))._id).to.equal(String(row._id));
       let caught: unknown;
       try {
         await adapter.assertAtLeast(subject([]), String(row._id), 'editor');

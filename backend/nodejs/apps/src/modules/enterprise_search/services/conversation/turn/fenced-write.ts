@@ -1,30 +1,27 @@
-import mongoose, { ClientSession } from 'mongoose';
+import {
+  createUnitOfWork,
+  unitsAreAtomic,
+} from '../../../../../libs/repositories/doc-store';
+import type { Tx } from '../../../../../libs/repositories/uow';
 import { isReplicaSet } from '../../../../../libs/utils/replica-set';
 import { LeaseHandle, LeaseLostError } from './run-lease';
 
 /**
- * Runs a terminal write only while the run still holds its lease. On a replica set the renew and
- * `fn` share one transaction; standalone they are sequential and a takeover between them is
+ * Runs a terminal write only while the run still holds its lease. Where units of work are atomic (a replica set,
+ * PostgreSQL) the renew and `fn` share one; on a standalone MongoDB they are sequential and a takeover between them is
  * accepted.
  */
 export async function fencedWrite<T>(
   lease: LeaseHandle,
-  fn: (dbSession: ClientSession | null) => Promise<T>,
+  fn: (tx: Tx | undefined) => Promise<T>,
 ): Promise<T> {
-  if (!isReplicaSet()) {
+  const rs = isReplicaSet();
+  if (!unitsAreAtomic(rs)) {
     if (!(await lease.renew())) throw new LeaseLostError(lease.runId);
-    return fn(null);
+    return fn(undefined);
   }
-  const dbSession = await mongoose.startSession();
-  try {
-    let result: T | undefined;
-    await dbSession.withTransaction(async () => {
-      if (!(await lease.renew(dbSession)))
-        throw new LeaseLostError(lease.runId);
-      result = await fn(dbSession);
-    });
-    return result as T;
-  } finally {
-    await dbSession.endSession();
-  }
+  return createUnitOfWork(rs).run(async (tx) => {
+    if (!(await lease.renew(tx))) throw new LeaseLostError(lease.runId);
+    return fn(tx);
+  });
 }

@@ -15,6 +15,8 @@ import { ConversationTitleService } from '../../../../src/modules/artifacts/serv
 import { ChatSession } from '../../../../src/modules/enterprise_search/schema/chat.session.schema';
 import { readFilter } from '../../../../src/modules/enterprise_search/services/conversation/http/default-conversation-guards';
 import { matchesFilter } from '../../enterprise_search/controller/chat-test-harness';
+import type { SessionReadScope } from '../../../../src/libs/repositories/conversation';
+import { readScopeFilter } from '../../../../src/libs/repositories/conversation/scoped/mongo';
 import { setConversationContext } from '../../../../src/modules/enterprise_search/services/conversation/http/conversation-context';
 import * as connectorUtils from '../../../../src/modules/tokens_manager/utils/connector.utils';
 import { AppConfig } from '../../../../src/modules/tokens_manager/config/config';
@@ -38,7 +40,16 @@ type JsonResponseDouble = {
   json: sinon.SinonStub;
 };
 
-const LIST_FILTER = { $and: [{ orgId: 'org-under-test', $or: [{ userId: 'caller' }] }] };
+/** The caller's list scope, as `guards.listScope('any')` resolves it. */
+const LIST_SCOPE: SessionReadScope = {
+  orgId: '507f1f77bcf86cd799439012',
+  userId: '507f1f77bcf86cd799439011',
+  target: { kind: 'any' },
+  owned: true,
+  shared: false,
+  shareRows: false,
+  projectIds: [],
+};
 
 /** What `guards.listScope('any')` leaves on the request before the handler runs. */
 function createMockRequest(
@@ -57,7 +68,7 @@ function createMockRequest(
   } as AuthenticatedUserRequest;
   setConversationContext(req, {
     caller: { userId: 'caller', orgId: 'org-under-test', teamIds: [] },
-    listFilter: LIST_FILTER,
+    listScope: LIST_SCOPE,
     extended: false,
   });
   return req;
@@ -168,7 +179,7 @@ describe('Artifacts Controller', () => {
           '507f1f77bcf86cd799439015',
         ],
         {
-          readFilter: LIST_FILTER,
+          readScope: LIST_SCOPE,
           userId: '507f1f77bcf86cd799439011',
           accessibleProjectIds: [],
         },
@@ -378,7 +389,7 @@ describe('ConversationTitleService', () => {
   });
 
   const scope = (accessibleProjectIds: string[] = []) => ({
-    readFilter: LIST_FILTER,
+    readScope: LIST_SCOPE,
     userId: CALLER_ID,
     accessibleProjectIds,
   });
@@ -407,7 +418,8 @@ describe('ConversationTitleService', () => {
 
     expect(titles.get(CONVERSATION_ID)).to.deep.equal({ title: 'Mine' });
     const [filter] = find.firstCall.args as [{ $and: unknown[] }];
-    expect(filter.$and[0]).to.equal(LIST_FILTER);
+    // The caller's own list scope, as the store compiles it, and only narrowed after it.
+    expect(filter.$and[0]).to.deep.equal(readScopeFilter(LIST_SCOPE));
     expect(filter.$and[1]).to.deep.equal({
       _id: { $in: [new Types.ObjectId(CONVERSATION_ID)] },
     });

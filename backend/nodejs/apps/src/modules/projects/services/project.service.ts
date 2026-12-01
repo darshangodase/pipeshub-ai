@@ -1,5 +1,8 @@
-import { QueryFilter, Types } from 'mongoose';
-import { getConversationRepository } from '../../../libs/repositories/conversation';
+import {
+  getConversationRepository,
+  isEmptyPatch,
+  type SessionReadScope,
+} from '../../../libs/repositories/conversation';
 import { isValidId } from '../../../libs/repositories/ids';
 import { getUserRepository } from '../../../libs/repositories/user';
 import { createUnitOfWork } from '../../../libs/repositories/doc-store';
@@ -25,9 +28,6 @@ import {
   ProjectRole,
 } from '../types/project.interfaces';
 import { envFlag } from '../../../libs/utils/env-flags';
-import { Project } from '../schema/project.schema';
-import { ChatSession } from '../../enterprise_search/schema/chat.session.schema';
-import { IChatSession } from '../../enterprise_search/types/conversation.interfaces';
 import {
   ConversationAclExtension,
   conversationExtensions,
@@ -87,7 +87,7 @@ export interface ListProjectsOptions {
   includeArchived: boolean;
   isArchived?: boolean;
   /** Conversations the caller may list; each project's count covers only these. */
-  visibleConversations: QueryFilter<IChatSession>;
+  visibleConversations: SessionReadScope;
 }
 
 const ROLE_RANK: Record<ProjectRole, number> = {
@@ -104,22 +104,24 @@ function hasAtLeastRole(role: ProjectRole, required: ProjectRole): boolean {
 const acl = (): ConversationAclExtension => conversationExtensions().acl;
 
 /** Whether the edition keeps access versions; the default edition keeps none (an empty update). */
-const keepsAclVersions = (): boolean =>
-  Object.keys(acl().versionBump()).length > 0;
+const keepsAclVersions = (): boolean => !isEmptyPatch(acl().versionBump());
 
 /**
- * Moves the access version of the matched projects or chats: cached access decisions are keyed on it, so a change to
+ * Moves the access version of the given projects or chats: cached access decisions are keyed on it, so a change to
  * who reaches a project's chats must move it. Called after the change, so no reader caches the old state under the
  * new version.
  */
 async function bumpAclVersions(
   kind: 'project' | 'chat',
-  filter: Record<string, unknown>,
+  ids: readonly string[],
 ): Promise<void> {
   if (!keepsAclVersions()) return;
   const bump = acl().versionBump();
-  if (kind === 'project') await Project.updateMany(filter, bump).exec();
-  else await ChatSession.updateMany(filter, bump).exec();
+  if (kind === 'project') {
+    await getProjectRepository().incrementFields(ids, bump.inc ?? {});
+  } else {
+    await getConversationRepository().patchSessions(ids, bump);
+  }
 }
 
 /**
@@ -284,25 +286,11 @@ export class ProjectService {
     // Counts only the chats this caller can open, the same rows
     // GET /:projectId/conversations returns: their own, plus chats shared to
     // the project. Counting every chat leaked how many private chats exist.
-    const counts = projectIds.length
-      ? await ChatSession.aggregate<{ _id: unknown; count: number }>([
-          {
-            // `$match` skips the casting `find` does, so string ids would match nothing.
-            $match: ChatSession.where({
-              $and: [
-                opts.visibleConversations,
-                { projectId: { $in: projectIds } },
-                // A Compare models branch is opened by its id, never listed.
-                { compareOf: { $exists: false } },
-              ],
-            }).cast() as QueryFilter<IChatSession>,
-          },
-          { $group: { _id: '$projectId', count: { $sum: 1 } } },
-        ])
-      : [];
-    const countByProject = new Map<string, number>(
-      counts.map((c) => [String(c._id), c.count]),
-    );
+    const countByProject =
+      await getConversationRepository().countProjectSessionsIn(
+        opts.visibleConversations,
+        projectIds,
+      );
 
     const enriched: ProjectListItem[] = projects.map((p) => ({
       ...this.toCallerView(p, userId),
@@ -369,7 +357,7 @@ export class ProjectService {
       patch.visibility !== undefined &&
       patch.visibility !== project.visibility
     ) {
-      await bumpAclVersions('project', { _id: projectId });
+      await bumpAclVersions('project', [projectId]);
     }
     return extension ? extension.afterSave(saved) : saved;
   }
@@ -493,19 +481,15 @@ export class ProjectService {
     const project = found;
     // Read before the unlink, which takes `projectId` off them.
     const chatIds = keepsAclVersions()
-      ? (
-          await ChatSession.find({ projectId: project._id }, { _id: 1 })
-            .lean()
-            .exec()
-        ).map((c) => c._id)
+      ? await getConversationRepository().listSessionIdsOfProject(project._id)
       : [];
 
     await unitOfWork.run(async (tx) => {
       await getConversationRepository().unlinkProject(project._id, tx);
       await getProjectRepository().markDeleted(project._id, userId, tx);
     });
-    await bumpAclVersions('chat', { _id: { $in: chatIds } });
-    await bumpAclVersions('project', { _id: project._id });
+    await bumpAclVersions('chat', chatIds);
+    await bumpAclVersions('project', [project._id]);
   }
 
   /** Assembled once per AI call site by `applyProjectScope`. Returns undefined fields rather than throwing on an empty project. */
@@ -613,7 +597,7 @@ export class ProjectService {
     if (!saved) {
       throw new NotFoundError('Project not found');
     }
-    await bumpAclVersions('project', { _id: projectId });
+    await bumpAclVersions('project', [projectId]);
     return saved;
   }
 
@@ -664,7 +648,7 @@ export class ProjectService {
     if (!saved) {
       throw new NotFoundError('Project not found');
     }
-    await bumpAclVersions('project', { _id: projectId });
+    await bumpAclVersions('project', [projectId]);
     return { project: saved, removed: true };
   }
 
@@ -702,26 +686,10 @@ export class ProjectService {
   ): Promise<void> {
     // Read before the pull, which takes the user off them.
     const memberOf = keepsAclVersions()
-      ? (
-          await Project.find(
-            {
-              orgId: new Types.ObjectId(orgId),
-              // `principalId` is Mixed (a team's id is a string), so a user's id is not cast for us.
-              members: {
-                $elemMatch: {
-                  principalType: 'user',
-                  principalId: new Types.ObjectId(userId),
-                },
-              },
-            },
-            { _id: 1 },
-          )
-            .lean()
-            .exec()
-        ).map((p) => p._id)
+      ? await getProjectRepository().listIdsWithMember(orgId, userId)
       : [];
     await getProjectRepository().removeUserFromAll(orgId, userId);
-    await bumpAclVersions('project', { _id: { $in: memberOf } });
+    await bumpAclVersions('project', memberOf);
   }
 
   /**

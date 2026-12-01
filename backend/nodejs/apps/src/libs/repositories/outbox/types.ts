@@ -48,7 +48,26 @@ export interface ClaimOptions {
   maxScan: number;
 }
 
+/** New rows from every application instance, as the store reports them (only that a row was inserted). */
+export interface OutboxInsertStream {
+  on(event: 'change' | 'close', listener: () => void): unknown;
+  on(event: 'error', listener: (error: unknown) => void): unknown;
+  close(): Promise<void>;
+}
+
+export type OutboxInsertStreamOpener = () => OutboxInsertStream;
+
 export interface OutboxRepository {
+  /**
+   * How to hear of rows other instances insert, where the store reports them (a MongoDB replica set's change
+   * stream); undefined where it does not, and the dispatcher's tick finds them.
+   */
+  insertStream(): OutboxInsertStreamOpener | undefined;
+  /**
+   * Runs `fn` once a row written in `tx` can be claimed: when the unit of work that holds it has ended, or now when the
+   * write was not part of one the store reports the end of.
+   */
+  onceWritten(tx: Tx | undefined, fn: () => void): void;
   /** Stores an event, in the caller's transaction when it has one. */
   append(event: NewOutboxEvent, tx?: Tx): Promise<void>;
   /**

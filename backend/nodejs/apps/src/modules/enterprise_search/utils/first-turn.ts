@@ -1,10 +1,16 @@
+<<<<<<< oss
 import mongoose, { Types } from 'mongoose';
 import {
   scheduledTurnOf,
   scheduledTurnOrigin,
 } from '../../agent-harness/transport/scheduled-turn-mark';
+||||||| ee-base
+import mongoose, { Types } from 'mongoose';
+=======
+import type { NewSession } from '../../../libs/repositories/conversation';
+import { toDriverId } from '../../../libs/repositories/mongo';
+>>>>>>> ee-change
 import { CONVERSATION_STATUS } from '../constants/constants';
-import { IChatSession } from '../types/conversation.interfaces';
 import { conversationExtensions } from '../services/conversation/conversation-extensions';
 import {
   AppendedTurn,
@@ -35,9 +41,19 @@ const scheduledSessionFields = (
 
 const sessionFields = (
   input: FirstTurnInput,
+<<<<<<< oss
   authorUserId: Types.ObjectId,
   orgId: Types.ObjectId,
 ): Partial<IChatSession> & { _id?: Types.ObjectId } => {
+||||||| ee-base
+  authorUserId: Types.ObjectId,
+  orgId: Types.ObjectId,
+): Partial<IChatSession> => {
+=======
+  authorUserId: string,
+  orgId: string,
+): NewSession => {
+>>>>>>> ee-change
   const { target, link } = input;
   const body = input.body as FollowUpBody;
   return {
@@ -59,7 +75,7 @@ const sessionFields = (
     ...scheduledSessionFields(input),
     ...(link.projectId
       ? {
-          projectId: new mongoose.Types.ObjectId(link.projectId),
+          projectId: link.projectId,
           projectVisibility: link.projectVisibility,
         }
       : {}),
@@ -71,15 +87,21 @@ export async function createPlainFirstTurn(
   input: FirstTurnInput,
 ): Promise<AppendedTurn> {
   const body = input.body as FollowUpBody;
-  const authorUserId = new Types.ObjectId(String(input.userId));
-  const orgId = new Types.ObjectId(String(input.orgId));
+  const authorUserId = String(input.userId);
+  const orgId = String(input.orgId);
   const userMessage = buildUserQueryMessage(
     body.query,
     body.appliedFilters,
     body.chatMode,
     input.attachments,
+<<<<<<< oss
     input.command,
     { authorUserId },
+||||||| ee-base
+    { authorUserId },
+=======
+    { authorUserId: toDriverId(authorUserId) },
+>>>>>>> ee-change
   );
   const { conversation, userRow } = await openConversation(
     sessionFields(input, authorUserId, orgId),

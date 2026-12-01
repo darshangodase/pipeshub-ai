@@ -256,7 +256,7 @@ export async function replaceDocs(
 ): Promise<void> {
   if (raw.length === 0) return;
   const rep = new SourceReport();
-  const docs = raw.map((d) => toNeutral(d, rep, m.collection));
+  const docs = raw.map((d) => toNeutral(d, rep, m.collection, m.extension));
   const ids = docs.map((d) => String(d._id));
   const events = (list: string[]): Row[] =>
     list.flatMap((id): Row[] => {

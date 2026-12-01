@@ -1,4 +1,3 @@
-import type { ClientSession } from 'mongoose';
 import {
   forOrg,
   orgContextStorage,
@@ -8,10 +7,14 @@ import { signEnabled } from '../../context/envelope';
 import { Logger } from '../logger.service';
 import { IMessageProducer, StreamMessage } from '../../types/messaging.types';
 import { getOutboxRepository } from '../../repositories/outbox';
-import type { OutboxEventRow, OutboxStatus } from '../../repositories/outbox';
+import type {
+  OutboxEventRow,
+  OutboxInsertStream,
+  OutboxInsertStreamOpener,
+  OutboxStatus,
+} from '../../repositories/outbox';
 import { mongoStoreMoving } from '../../repositories/fence';
-import { OutboxEvent } from '../../repositories/outbox/schema/outbox.schema';
-import { isReplicaSet } from '../../utils/replica-set';
+import type { Tx } from '../../repositories/uow';
 
 /**
  * The safety net, not the usual path: a row is normally picked up as soon as
@@ -110,31 +113,7 @@ function backoffFor(attempts: number): Date {
   return new Date(Date.now() + delay);
 }
 
-/** What the dispatcher needs of a MongoDB change stream. */
-export interface OutboxInsertStream {
-  on(event: 'change' | 'close', listener: () => void): unknown;
-  on(event: 'error', listener: (error: unknown) => void): unknown;
-  close(): Promise<void>;
-}
-
-export type OutboxInsertStreamOpener = () => OutboxInsertStream;
-
-/** Only that a row was inserted, never the row: the claim reads it, as it would on a tick. */
-const INSERTS = [
-  { $match: { operationType: 'insert' } },
-  { $project: { _id: 1 } },
-];
-
-/**
- * New outbox rows, from every application instance. A change stream only
- * carries committed writes, so a row written in a transaction arrives once it
- * can be claimed.
- */
-export const openOutboxInserts: OutboxInsertStreamOpener = () => {
-  const db = OutboxEvent.db.db;
-  if (!db) throw new Error('MongoDB is not connected');
-  return db.collection(OutboxEvent.collection.collectionName).watch(INSERTS);
-};
+export type { OutboxInsertStream, OutboxInsertStreamOpener };
 
 export interface OutboxDispatcherOptions {
   /**
@@ -145,25 +124,20 @@ export interface OutboxDispatcherOptions {
   inserts?: OutboxInsertStreamOpener | null;
 }
 
-/** Sessions already waiting to wake them, so a transaction writing several rows wakes them once. */
-const waitingSessions = new WeakSet<ClientSession>();
+const wakeStarted = (): void => {
+  for (const dispatcher of started) dispatcher.wake();
+};
 
 /**
  * Tells this process's dispatchers that a row was just written, so it goes
  * out now rather than at the next tick. Call it after the write.
  *
- * With a session the row cannot be claimed until its transaction commits, so
- * the wake waits for the session to end, which the callers do right after
- * committing. A session never ended leaves the row to the tick.
+ * Written in a unit of work, the row cannot be claimed until it commits, so
+ * the wake waits for the unit's end where the store reports it. A unit never
+ * ended leaves the row to the tick.
  */
-export function wakeOutbox(session?: ClientSession | null): void {
-  if (!session) {
-    for (const dispatcher of started) dispatcher.wake();
-    return;
-  }
-  if (waitingSessions.has(session)) return;
-  waitingSessions.add(session);
-  session.once('ended', () => wakeOutbox());
+export function wakeOutbox(tx?: Tx): void {
+  getOutboxRepository().onceWritten(tx, wakeStarted);
 }
 
 /**
@@ -197,9 +171,7 @@ export class OutboxDispatcher {
   ) {
     this.openInserts =
       options.inserts === undefined
-        ? isReplicaSet()
-          ? openOutboxInserts
-          : undefined
+        ? getOutboxRepository().insertStream()
         : (options.inserts ?? undefined);
   }
 

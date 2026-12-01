@@ -1,12 +1,26 @@
 """The change log (kernel_0013, platform_data_0003): triggers on the document-store tables write platform.docstore_changes as the role that
 changed the row; the copy and a restore are not logged; the log is invisible to the application and to other organisations."""
+import re
+from pathlib import Path
+
 import psycopg
 import pytest
+
+from db.locations import extra_locations
+from db.surface import expected_lines
 
 from .conftest import run_migrate
 from .test_integration import MIGRATE, connect
 
 A, B = "a" * 24, "b" * 24
+
+
+def _triggered_by_locations() -> list[str]:
+    """The tables a build's own migration locations put the change-log trigger on: their allowlist names the trigger."""
+    files = [f for d in extra_locations() if (f := Path(d) / "allowlist.yaml").is_file()]
+    return sorted({m.group(1) for line in expected_lines(files) if (m := re.match(r"trigger (\S+) docstore_change_log ", line))})
+
+
 DOC = ("INSERT INTO content.documents (org_id, id, document_name, storage_vendor, created_at, updated_at) "
        "VALUES (%s, %s, 'x', 'local', now(), now())")
 
@@ -85,7 +99,9 @@ def test_every_role_that_can_write_a_triggered_table_can_write_the_log(rdb):
     with connect(cluster, name) as c:
         tables = [r[0] for r in c.execute("SELECT DISTINCT tgrelid::regclass::text FROM pg_trigger WHERE tgname = 'docstore_change_log' AND NOT tgisinternal "
                                           "AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = tgrelid)")]
-        assert len(tables) == 32
+        extra = _triggered_by_locations()
+        assert set(extra) <= set(tables)
+        assert len(tables) == 33 + len(extra)
         skipped = {"pipeshub_import", "pipeshub_restore", "pipeshub_owner", "pipeshub_migrate"}
         for t in tables:
             for (role,) in c.execute("SELECT rolname FROM pg_roles WHERE rolname LIKE 'pipeshub\\_%%' AND rolname <> ALL(%s) AND ("

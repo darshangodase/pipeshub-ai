@@ -13,7 +13,7 @@ import {
 } from '../../tokens_manager/utils/connector.utils';
 import {
   conversationContextOf,
-  listFilterOf,
+  listScopeOf,
 } from '../../enterprise_search/services/conversation/http/conversation-context';
 import { ConversationTitleService } from '../services/conversation-title.service';
 
@@ -92,7 +92,7 @@ async function enrichConversationTitles(
     return items;
   }
   const titles = await ConversationTitleService.batchTitles(conversationIds, {
-    readFilter: listFilterOf(req),
+    readScope: listScopeOf(req),
     userId: String(req.user?.userId),
     accessibleProjectIds: conversationContextOf(req).accessibleProjectIds ?? [],
   });

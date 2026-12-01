@@ -23,6 +23,16 @@ import type {
   IToolCallItem,
 } from '../../../modules/enterprise_search/types/conversation.interfaces';
 import type { Tx } from '../uow';
+import type {
+  ArchivedState,
+  SessionCondition,
+  SessionFields,
+  SessionPatch,
+  SessionReadScope,
+  SessionRef,
+  SessionSearch,
+  SessionSelection,
+} from './scope';
 
 /** Plain chats and agent chats share one collection; an agent scope may name the agent. */
 export type SessionScope =
@@ -43,6 +53,8 @@ export interface SessionErrorDto {
   messageId?: string;
   stack?: string;
   metadata?: Map<string, unknown> | Record<string, unknown>;
+  /** Who asked the run that failed; absent on failures saved before it was recorded. */
+  requestedBy?: string;
 }
 
 /** A session row. `sessionType`, `nextSeq` and `activeRunId` are internal and never read through here except where noted. */
@@ -74,6 +86,12 @@ export interface ChatSessionDto {
   compactedAtTimestamp?: number;
   projectId?: string;
   projectVisibility?: 'private' | 'project';
+  /** When it last became visible to its project; written by an edition that records it. */
+  projectVisibleAt?: Date;
+  /** Who asked the run that left the session `Failed`: only they are told it failed. */
+  failedRunBy?: string;
+  /** Bumped on every visible change, so a reader can tell its copy is stale. Absent on rows from before it existed. */
+  rev?: number;
   /** Compare models: present only on a hidden branch, the id of the chat it branched from. */
   compareOf?: string;
   compareFromMessageId?: string;
@@ -103,11 +121,19 @@ export interface NewSession {
   conversationSource?: 'agent_chat';
   projectId?: string;
   projectVisibility?: 'private' | 'project';
+  /** When it became visible to its project; written by an edition that records it. */
+  projectVisibleAt?: Date;
   compareOf?: string;
   compareFromMessageId?: string;
+<<<<<<< oss
   /** The agent harness's executor pin and import ledger, for a session it creates (a durable chat, a fork). */
   harnessVersion?: HarnessVersionDto;
   harnessLedger?: HarnessLedgerDto;
+||||||| ee-base
+=======
+  /** Fields an edition's schema adds, stored as that schema says; only an edition names them. */
+  edition?: Record<string, unknown>;
+>>>>>>> ee-change
 }
 
 export interface MessageCitationDto {
@@ -143,6 +169,23 @@ export interface MessageDto {
   parts?: IMessagePart[];
   /** The version of the stored content (an answer or error row); its label is never returned. */
   labelVer?: string;
+  /** An answer shared in place: the asker's consent for one version (who it covers stays on the server). */
+  consent?: unknown;
+  /** The session `rev` the row was last written at; absent on rows written before stamping existed. */
+  changeRev?: number;
+  /** A removed row stays, emptied, as a marker that it changed; every read of live rows skips it. */
+  removedAt?: Date;
+  removedBy?: string;
+  /** Who wrote a question, and who asked an answer; absent on rows from before authorship was stored. */
+  authorUserId?: string;
+  requestedBy?: string;
+  /** The question an answer answers. */
+  inReplyTo?: string;
+  /** The run that wrote the row. */
+  runId?: string;
+  answerMatchType?: 'Capability Card';
+  errorCode?: string;
+  unavailableTools?: unknown[];
   createdAt?: Date;
   updatedAt?: Date;
   /** The agent harness's fields (WP109-FU-2); `label` only when read `withLabels`. */
@@ -473,6 +516,7 @@ export interface AttachmentsAndCitedRecords {
   }>;
 }
 
+<<<<<<< oss
 export type HarnessVersionDto = 'legacy' | 'durable-v1';
 
 /** The durable harness's import ledger: the messages it accounted for, up to `seq` (agent-harness session-import). */
@@ -540,11 +584,224 @@ export class SessionExistsError extends Error {
   }
 }
 
+||||||| ee-base
+=======
+/** What a turn's terminal write changes on its session; only the fields present are written. */
+export interface TurnSessionPatch {
+  /** An edited first question moves the title with it. */
+  title?: string;
+  status?: string;
+  failReason?: string;
+  /** With a `Failed` status: who asked the run that failed. */
+  failedRunBy?: string;
+  /** Clears a failure left by an earlier turn. */
+  clearFailReason?: boolean;
+  lastActivityAt: number;
+  /** The model fields to write, each one present. */
+  modelInfo?: Record<string, unknown>;
+  /** Appended to `conversationErrors` (the newest 50 are kept); the list is never rewritten from memory. */
+  error?: unknown;
+}
+
+/** Rows of one session by type and place: `seq` takes `$lt`, `$gt` or `$gte` bounds. */
+export interface RowRange {
+  /** Rows of this org only. */
+  orgId?: string;
+  messageType?: string | readonly string[];
+  /** Every type but this one (a room's notes, which a fork leaves behind). */
+  notMessageType?: string;
+  seq?: { $lt?: number; $lte?: number; $gt?: number; $gte?: number };
+  /** Conditions an edition adds to the rows read (`ConversationDetailExtension.rowFilter`); only its compilers read them. */
+  edition?: unknown;
+}
+
+/** The row a row write addresses, and what must still hold of it. */
+export interface RowWhere {
+  id: string;
+  orgId?: string;
+  messageType?: string;
+  /** Only while the row is still at the version this row was read at (`labelVer`, or none). */
+  sameVersionAs?: { labelVer?: unknown };
+  /** Conditions an edition adds; only its compilers read them. */
+  edition?: unknown;
+}
+
+/** Rows a write stored: as they leave (no label), and as written with their ids, for what is made from their labels. */
+export interface StoredRows {
+  rows: MessageDto[];
+  stored: Array<Record<string, unknown>>;
+}
+
+/** One page of a list: the rows `skip` to `skip + limit` in `sort` order, with the fields `fields` names. */
+export interface SelectedPageQuery {
+  selection: SessionSelection;
+  search?: SessionSearch;
+  sort: Record<string, 1 | -1>;
+  skip: number;
+  limit: number;
+  fields: SessionFields;
+  /** The caller's own pinned rows first (their pin as creator, and `ownPinIds`), each part in `sort` order. */
+  pinnedFirst?: { userId: string; ownPinIds: readonly string[] };
+}
+
+/** An answer row a content search found, for the reader check to decide whether its asker may still see it. */
+export interface ContentMatchAnswer {
+  _id: string;
+  sessionId: string;
+  messageType: string;
+  requestedBy?: string;
+  labelVer?: string;
+  content: string;
+  parts?: unknown[];
+}
+
+/** What a content search of the caller's own chats found before the reader check. */
+export interface ContentMatchCandidates {
+  /** Chats where a question, note or other row of theirs (not an answer) matched; one more than the cap when cut short. */
+  sessionIds: string[];
+  /** Their newest matching answers and failed answers, newest first, at most `answersChecked`. */
+  answers: ContentMatchAnswer[];
+}
+
+/** What a conversation guard decides access on: a live session's owner, sharing, project and state. */
+export interface SessionAccessRow {
+  _id: string;
+  orgId: string;
+  userId: string;
+  initiator?: string;
+  isDeleted?: boolean;
+  isShared?: boolean;
+  sharedWith?: SessionShareDto[];
+  projectId?: string;
+  projectVisibility?: 'private' | 'project';
+  isArchived?: boolean;
+  agentKey?: string;
+}
+
+>>>>>>> ee-change
 export interface ConversationRepository {
   /** False when the store is not connected (unit tests); callers skip optional reads then. */
   isConnected(): boolean;
+  /** Session fields no read returns (internal bookkeeping), which a session just created still holds. */
+  unselectedSessionFields(): readonly string[];
   /** A session by id alone, for reloading a row the caller already authorised. */
   findById(id: string): Promise<ChatSessionDto | null>;
+  /** Titles of the sessions of `ids` that `scope` reaches, for display only (an archived one where the archive opens it). */
+  listTitlesIn(
+    scope: SessionReadScope,
+    ids: readonly string[],
+    userId: string,
+  ): Promise<VisibleSummaryRow[]>;
+  /** What a conversation's detail reads before its rows (the agent too when asked), for one a guard granted. */
+  findSessionDetail(
+    ref: SessionRef,
+    opts: { withAgentKey: boolean },
+  ): Promise<ChatSessionDto | null>;
+  /** Archived chats and agent chats matching a search, merged (`source` tells which), with a count of each. */
+  searchArchivedSelected(q: {
+    assistant: SessionSelection;
+    agent: SessionSelection;
+    search: SessionSearch;
+    skip: number;
+    limit: number;
+    fields: SessionFields;
+  }): Promise<{
+    rows: Array<Record<string, unknown>>;
+    assistantCount: number;
+    agentCount: number;
+  }>;
+  /** The caller's own archived agent chats grouped by agent: one page of agents, each with its newest chats. */
+  listArchivedAgentGroupsOf(q: {
+    orgId: string;
+    userId: string;
+    archived: ArchivedState;
+    ownArchived?: ArchivedState;
+    excludeAgentKeys: readonly string[] | null;
+    agentSkip: number;
+    agentLimit: number;
+    chatsPerAgent: number;
+    fields: SessionFields;
+  }): Promise<{
+    groups: Array<{
+      agentKey: string;
+      conversations: Array<Record<string, unknown>>;
+      totalCount: number;
+    }>;
+    totalAgentCount: number;
+  }>;
+  /** The live conversations of one project that `scope` reaches, newest activity first, and how many. */
+  listProjectSessions(q: {
+    scope: SessionReadScope;
+    projectId: string;
+    skip: number;
+    limit: number;
+    fields: SessionFields;
+  }): Promise<{ rows: Array<Record<string, unknown>>; total: number }>;
+  /** How many conversations of each project `scope` reaches. */
+  countProjectSessionsIn(
+    scope: SessionReadScope,
+    projectIds: readonly string[],
+  ): Promise<Map<string, number>>;
+  /** The ids of every conversation filed under a project. */
+  listSessionIdsOfProject(projectId: string): Promise<string[]>;
+  /** Applies one patch to several conversations by id. */
+  patchSessions(ids: readonly string[], patch: SessionPatch): Promise<void>;
+  /** One conversation a guard granted, as stored (the named fields only, when given). */
+  findSession(
+    ref: SessionRef,
+    opts?: { fields?: SessionFields; tx?: Tx },
+  ): Promise<ChatSessionDto | null>;
+  /** Renames that conversation and moves its change marker; the row as saved, null when there is none. */
+  renameSession(
+    ref: SessionRef,
+    title: string,
+    tx?: Tx,
+  ): Promise<ChatSessionDto | null>;
+  /** Applies the patch to that conversation and returns it as saved; null when it no longer matches. */
+  updateSession(
+    ref: SessionRef,
+    patch: SessionPatch,
+    opts?: { tx?: Tx; runValidators?: boolean },
+  ): Promise<ChatSessionDto | null>;
+  /** A turn's terminal write on its live session, under an edition's condition when given; false when nothing matched. */
+  patchTurnSession(
+    sessionId: string,
+    patch: TurnSessionPatch,
+    condition?: SessionCondition,
+    tx?: Tx,
+  ): Promise<boolean>;
+  /** Claims the conversation for a new run, as `reserveRun` does, for one a guard already granted. */
+  reserveRunOn(
+    ref: SessionRef,
+    settleMs?: number,
+  ): Promise<RunReservation | null>;
+  /** One page of a list read. Rows leave as stored, with the fields the query names. */
+  listSelected(q: SelectedPageQuery): Promise<Array<Record<string, unknown>>>;
+  /** How many rows a list reads, counted up to `cap` when given. */
+  countSelected(
+    selection: SessionSelection,
+    search?: SessionSearch,
+    cap?: number,
+  ): Promise<number>;
+  /**
+   * A content search of `ownerId`'s own chats (newest `limit` of those `within` accepts, when given): the chats where a
+   * row of theirs that is not an answer matched, and their newest matching answers for the reader check. Null when
+   * they have no such chat. Tool output never matches; a row with no author is the owner's.
+   */
+  contentMatchCandidates(q: {
+    orgId: string;
+    ownerId: string;
+    escapedSearch: string;
+    within?: readonly SessionSelection[];
+    limit: number;
+    answersChecked: number;
+  }): Promise<ContentMatchCandidates | null>;
+  /** The fields a guard decides access on, of a live session of the scope's kind (and agent) in the org. */
+  findAccessFields(
+    id: string,
+    orgId: string,
+    scope: SessionScope,
+  ): Promise<SessionAccessRow | null>;
   // ---- sessions: create and read
   /**
    * Creates the session and its first message together (one `Tx` when given). A `fields.id` some session already
@@ -783,11 +1040,26 @@ export interface ConversationRepository {
     tx?: Tx,
   ): Promise<{ session: ChatSessionDto; citationIds: string[] } | null>;
   /** Soft delete of an agent chat by a member with write access. */
+<<<<<<< oss
   softDeleteAgent(
     id: string,
     userId: string,
     tx?: Tx,
   ): Promise<ChatSessionDto | null>;
+||||||| ee-base
+  softDeleteAgent(id: string, userId: string): Promise<ChatSessionDto | null>;
+=======
+  softDeleteAgent(id: string, userId: string): Promise<ChatSessionDto | null>;
+  /**
+   * Soft delete of one live agent chat of the org that a guard granted: `beforeDelete` runs once it is found and
+   * before the write (a throw keeps the chat). Null when there is none, a malformed id included.
+   */
+  softDeleteAgentChat(
+    q: { id: string; agentKey: string; orgId: string },
+    userId: string,
+    beforeDelete?: () => Promise<void>,
+  ): Promise<ChatSessionDto | null>;
+>>>>>>> ee-change
   setProjectLink(
     scope: SessionScope,
     id: string,
@@ -811,6 +1083,119 @@ export interface ConversationRepository {
   ): Promise<RunReservation | null>;
   releaseRun(r: RunReservation): Promise<void>;
   touchRun(id: string, runId?: string): Promise<void>;
+
+  // ---- the row writer: every write of a chat's rows takes a change stamp from the session's `rev`
+  /** Appends sealed rows with their `seq` and change stamps, and moves `lastActivityAt` forward, in one session write. */
+  insertRows(
+    sessionId: string,
+    orgId: string,
+    rows: IMessage[],
+    tx?: Tx,
+  ): Promise<StoredRows>;
+  /** Replaces one row wholesale (id, session and place kept), archiving the label of the version it replaces. */
+  replaceRow(
+    messageId: string,
+    orgId: string,
+    next: IMessage,
+    tx?: Tx,
+  ): Promise<StoredRows>;
+  /** Rewrites a live `user_query` row of the session: its text, and its files when given. */
+  rewriteQuestion(
+    messageId: string,
+    content: string,
+    sessionId: string,
+    orgId: string,
+    tx?: Tx,
+    attachments?: IChatAttachmentRef[],
+  ): Promise<MessageDto | null>;
+  /** Changes some fields of one live row of the session in place; false when no row matched. */
+  setRowFields(
+    sessionId: string,
+    where: RowWhere,
+    fields: Record<string, unknown>,
+    tx?: Tx,
+    unset?: readonly string[],
+  ): Promise<boolean>;
+  /** Removes rows of one session, each kept as an emptied marker; how many it removed. */
+  retireRows(
+    messageIds: readonly string[],
+    scope: { sessionId: string; orgId: string },
+    tx?: Tx,
+    removedBy?: string,
+  ): Promise<number>;
+  /** Takes `k` change stamps for rows changed in place; the first of the block. */
+  reserveChangeRevs(sessionId: string, k: number, tx?: Tx): Promise<number>;
+  /** Allocates `n` places (and change stamps) in the session; the end of the block. */
+  allocateSeq(sessionId: string, n: number, tx?: Tx): Promise<number>;
+  /** One user's feedback on a message, replacing any entry they gave before; not change-stamped. */
+  putFeedback(
+    messageId: string,
+    orgId: string,
+    feedbackEntry: unknown,
+    tx?: Tx,
+  ): Promise<MessageDto | null>;
+  /** The citation ids the session's rows carry. */
+  listCitationIdsOf(sessionId: string, tx?: Tx): Promise<string[]>;
+  /** The live rows of one session in a range, `seq`-ordered, at most `limit`. */
+  listLiveRowsIn(
+    sessionId: string,
+    orgId: string,
+    where: RowRange,
+    sort: 1 | -1,
+    limit: number,
+    tx?: Tx,
+  ): Promise<Array<Record<string, unknown>>>;
+  /** One live row of the session in a range, as stored; null when it is not one. */
+  findLiveRowIn(
+    sessionId: string,
+    messageId: string,
+    where: RowRange,
+    tx?: Tx,
+  ): Promise<Record<string, unknown> | null>;
+  /** How many live rows of the session are in a range. */
+  countLiveRowsIn(sessionId: string, where: RowRange, tx?: Tx): Promise<number>;
+  /** The text of the live rows of a range that carry an artifact marker (`::artifact[`), for a fork's artifact copy. */
+  listLiveMarkerContents(sessionId: string, where: RowRange): Promise<string[]>;
+  /** One batch of live rows of a range to copy, `seq`-ordered, with their labels (a copy keeps its answer's label). */
+  listRowsToCopy(
+    sessionId: string,
+    where: RowRange,
+    limit: number,
+    tx?: Tx,
+  ): Promise<Array<Record<string, unknown>>>;
+  /** The live rows of several sessions of the org in one read, `seq`-ordered. */
+  listLiveRowsOfSessions(
+    sessionIds: readonly string[],
+    orgId: string,
+  ): Promise<Array<Record<string, unknown>>>;
+  /** The live rows of a session before a place in it, oldest first. */
+  listLiveRowsBefore(
+    sessionId: string,
+    seq: number,
+    tx?: Tx,
+  ): Promise<Array<Record<string, unknown>>>;
+  /** How many live rows the session has. */
+  countLiveRows(sessionId: string, orgId: string): Promise<number>;
+  /** One live row of the session, as stored. */
+  findLiveRow(
+    sessionId: string,
+    messageId: string,
+    tx?: Tx,
+  ): Promise<Record<string, unknown> | null>;
+  /** A session's live rows, `seq`-ordered, as stored (citations populated when asked). */
+  listLiveRows(
+    sessionId: string,
+    q: {
+      orgId: string;
+      skip?: number;
+      limit?: number;
+      withCitations?: boolean;
+      sort?: 1 | -1;
+      /** Conditions an edition adds to the rows read (`RowRange.edition`). */
+      edition?: unknown;
+    },
+    tx?: Tx,
+  ): Promise<Array<Record<string, unknown>>>;
 
   // ---- messages
   appendMessages(
@@ -1024,6 +1409,17 @@ export interface ConversationRepository {
 
   // ---- citations
   createCitations(cs: NewCitation[], tx?: Tx): Promise<CitationDto[]>;
+  /** Citations with their ids and the defaults the store gives them, not yet written: an answer names them first. */
+  draftCitations(cs: NewCitation[]): CitationDto[];
+  /** Writes citations `draftCitations` made, and returns them as stored. */
+  insertDraftedCitations(cs: CitationDto[], tx?: Tx): Promise<CitationDto[]>;
+  /** Marks a deleted chat's citations deleted, where the store keeps a flag for that. */
+  markCitationsDeleted(
+    ids: readonly string[],
+    orgId: string,
+    userId: string,
+    tx?: Tx,
+  ): Promise<void>;
   getCitations(ids: string[], orgId: string): Promise<CitationDto[]>;
   /** Removes citations of the org outright (erasure); the count removed. */
   deleteCitations(ids: string[], orgId: string, tx?: Tx): Promise<number>;

@@ -17,8 +17,6 @@ export interface ConversationFixture {
   transactional: boolean;
   /** True when the store removes U+0000 from text before storing it (PostgreSQL cannot hold it). */
   stripsNul?: boolean;
-  /** False on a store that refuses the answer-share writes (PostgreSQL keeps no change stamps, which they take). */
-  answerShares: boolean;
   newId(): string;
 }
 
@@ -701,25 +699,6 @@ export function describeConversationContract(fx: ConversationFixture): void {
       const people = ((row?.consentTo ?? []) as Array<{ userId: unknown }>).map((e) => String(e.userId));
       return consent ? { by: String(consent.by), scope: consent.scope, people } : null;
     };
-
-    if (!fx.answerShares) {
-      it('refuses every answer-share write, naming the store', async () => {
-        const ref = { orgId: fx.newId(), sessionId: fx.newId(), messageId: fx.newId() };
-        const consent = { by: fx.newId(), at: new Date(), ver: 'v1', scope: 'everyone' as const };
-        const writes = [
-          () => repo.addShareRequest(ref, 'v1', ask(fx.newId(), 'v1'), null),
-          () => repo.closeShareRequests(ref, { ver: 'v1', state: 'dismissed' }),
-          () => repo.setAnswerConsent(ref, { labelVer: 'v1', expected: null, consent, covers: 'everyone' }),
-          () => repo.clearAnswerConsent(ref),
-          () => repo.clearArchivedConsents(ref),
-        ];
-        for (const write of writes) {
-          const refused = await write().then(() => undefined, (e: unknown) => e);
-          expect((refused as Error)?.message).to.match(/not supported on PostgreSQL/);
-        }
-      });
-      return;
-    }
 
     it('an ask is added once per person and version, never to a version that moved on', async () => {
       const org = fx.newId(), dana = fx.newId(), bob = fx.newId(), carol = fx.newId();

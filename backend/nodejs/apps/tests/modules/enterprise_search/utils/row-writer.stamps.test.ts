@@ -14,7 +14,7 @@ import {
   savePartialConversation,
   setMessageFields,
 } from '../../../../src/modules/enterprise_search/utils/utils'
-import { MongoConversationHistory } from '../../../../src/modules/enterprise_search/services/conversation/persistence/message-history'
+import { ConversationHistory } from '../../../../src/modules/enterprise_search/services/conversation/persistence/message-history'
 import { ChatSessionMessage } from '../../../../src/modules/enterprise_search/schema/chat.session.message.schema'
 import { ChatSession } from '../../../../src/modules/enterprise_search/schema/chat.session.schema'
 import type { IAIResponse, IChatSessionDocument, IMessage } from '../../../../src/modules/enterprise_search/types/conversation.interfaces'
@@ -82,13 +82,13 @@ describe('row writer: change stamps', () => {
     ])
     const before = rev()
 
-    await handleRegenerationSuccess(answer('new answer'), doc, bot!._id, String(ORG), null, undefined, undefined, [card!._id], {
-      requestedBy: OWNER,
+    await handleRegenerationSuccess(answer('new answer'), doc, bot!._id, String(ORG), undefined, undefined, undefined, [card!._id], {
+      requestedBy: String(OWNER),
     })
 
     const rows = store.messagesOf(session._id)
-    const answerRow = rows.find((m) => String(m._id) === String(bot!._id))!
-    const cardRow = rows.find((m) => String(m._id) === String(card!._id))!
+    const answerRow = rows.find((m) => String(m._id) === bot!._id)!
+    const cardRow = rows.find((m) => String(m._id) === card!._id)!
     expect(answerRow.content).to.equal('new answer')
     expect(answerRow.changeRev).to.be.greaterThan(before)
     expect(cardRow.changeRev).to.be.greaterThan(answerRow.changeRev as number)
@@ -102,7 +102,7 @@ describe('row writer: change stamps', () => {
       row('tool_call', 'Which region?', { tools: [{ toolName: 'ask_user_question', toolResult: { q: 1 } }] }),
     ])
 
-    expect(await retireMessagesById([card!._id], { sessionId: session._id, orgId: ORG }, null, OWNER)).to.equal(1)
+    expect(await retireMessagesById([card!._id], { sessionId: session._id, orgId: ORG }, undefined, OWNER)).to.equal(1)
 
     const stored = store.messagesOf(session._id)[0]!
     expect(stored).to.include({ content: '', changeRev: 6 })
@@ -126,8 +126,8 @@ describe('row writer: change stamps', () => {
     const { store, session, rev } = world()
     const [card] = await appendMessages(session._id, ORG, [row('tool_call', 'card')])
 
-    expect(await setMessageFields(session._id, { _id: card!._id, content: 'not this' }, { content: 'x' })).to.equal(false)
-    expect(await setMessageFields(session._id, { _id: card!._id, content: 'card' }, { status: 'stopped' })).to.equal(true)
+    expect(await setMessageFields(session._id, { id: card!._id, messageType: 'bot_response' }, { content: 'x' })).to.equal(false)
+    expect(await setMessageFields(session._id, { id: card!._id, messageType: 'tool_call' }, { status: 'stopped' })).to.equal(true)
 
     expect(store.messagesOf(session._id)[0]).to.include({ content: 'card', status: 'stopped', changeRev: rev() })
   })
@@ -140,7 +140,7 @@ describe('row writer: change stamps', () => {
     expect(store.messagesOf(session._id)[0]).to.include({ messageType: 'error', changeRev: rev() })
     const afterError = rev()
 
-    await savePartialConversation(doc, 'half an answer', null, { replaceMessageId: bot!._id })
+    await savePartialConversation(doc, 'half an answer', undefined, { replaceMessageId: bot!._id })
     expect(store.messagesOf(session._id)[0]).to.include({ content: 'half an answer', changeRev: rev() })
     expect(rev()).to.equal(afterError + 1)
   })
@@ -181,7 +181,7 @@ describe('row writer: removed rows are hidden on every read', () => {
 
   it('the history a turn is answered from', async () => {
     const { session } = seeded()
-    const history = await new MongoConversationHistory().historyBefore(session._id, 99)
+    const history = await new ConversationHistory().historyBefore(session._id, 99)
     expect(contents(history)).to.deep.equal(['What changed?', 'An answer.'])
   })
 

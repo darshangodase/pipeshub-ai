@@ -16,6 +16,7 @@ import {
   shapeAttachment,
   shapeHarnessFields,
 } from './pg-schema';
+import { decodeExt, extOfRead, extensionFields } from '../extension-fields';
 import type {
   ChatSessionDto,
   CitationDto,
@@ -56,6 +57,11 @@ export interface SessionRow {
   version: number;
   nulls: string[];
   is_pinned: boolean;
+  rev: number;
+  failed_run_by: string | null;
+  project_visible_at: Date | null;
+  /** The fields a build's own schema adds (`extension-fields.ts`). */
+  ext: Record<string, unknown>;
   created_at: Date;
   updated_at: Date;
   shared_with: Array<{ userId: string; accessLevel: 'read' | 'write' }>;
@@ -83,6 +89,19 @@ export interface MessageSqlRow {
   parts: unknown[];
   /** The version of the stored content; its label columns are never selected with it. */
   label_ver: string | null;
+  consent: Record<string, unknown> | null;
+  change_rev: number | null;
+  removed_at: Date | null;
+  removed_by: string | null;
+  author_user_id: string | null;
+  requested_by: string | null;
+  in_reply_to: string | null;
+  run_id: string | null;
+  answer_match_type: string | null;
+  error_code: string | null;
+  unavailable_tools: unknown[] | null;
+  /** The fields a build's own schema adds (`extension-fields.ts`). */
+  ext: Record<string, unknown>;
   created_at: Date;
   updated_at: Date;
   sender_id?: string | null;
@@ -90,6 +109,14 @@ export interface MessageSqlRow {
   /** Only when the read asked for labels. */
   label?: unknown;
 }
+
+/** A stored consent as the document store returns it: its time a date. */
+export const consentOf = (
+  c: Record<string, unknown> | null | undefined,
+): Record<string, unknown> | undefined =>
+  c === null || c === undefined
+    ? undefined
+    : { ...c, at: c.at instanceof Date ? c.at : new Date(String(c.at)) };
 
 export interface CitationSqlRow {
   id: string;
@@ -120,6 +147,10 @@ interface SessionShape {
   withInternals?: boolean;
   /** Shared-with-me lists drop the member list. */
   omitSharedWith?: boolean;
+  /** Hidden extension fields the read names, which it returns. */
+  named?: readonly string[];
+  /** Every hidden extension field too, as a document store aggregate returns them (it ignores `select: false`). */
+  allHidden?: boolean;
 }
 
 function sessionErrors(
@@ -133,6 +164,7 @@ function sessionErrors(
     out.timestamp = new Date(String(e.timestamp));
     put(out, 'messageId', e.messageId);
     put(out, 'stack', e.stack);
+    put(out, 'requestedBy', e.requestedBy);
     if (e.metadata)
       out.metadata = doc
         ? asMap(e.metadata as Record<string, unknown>)
@@ -159,7 +191,8 @@ export function sessionDto(
   };
   put(o, 'title', r.title);
   put(o, 'shareLink', r.share_link);
-  if (!s.omitSharedWith) o.sharedWith = r.shared_with;
+  // A build's share rows may carry dates, tagged as in `ext`.
+  if (!s.omitSharedWith) o.sharedWith = decodeExt(r.shared_with);
   // A pin belongs to its owner, so a list of chats shared with the reader never shows it.
   if (r.is_pinned && !s.omitSharedWith) o.isPinned = true;
   put(o, 'deletedBy', r.deleted_by);
@@ -177,6 +210,9 @@ export function sessionDto(
     o.compactedAtTimestamp = Number(r.compacted_at_timestamp);
   put(o, 'projectId', r.project_id);
   put(o, 'projectVisibility', r.project_visibility);
+  put(o, 'projectVisibleAt', r.project_visible_at);
+  put(o, 'failedRunBy', r.failed_run_by);
+  o.rev = r.rev;
   o.createdAt = r.created_at;
   o.updatedAt = r.updated_at;
   if (s.version) o.__v = r.version;
@@ -184,6 +220,8 @@ export function sessionDto(
     o.sessionType = r.session_type;
     o.nextSeq = r.next_seq ?? 0;
   }
+  const named = s.allHidden ? Object.keys(extensionFields().session) : s.named;
+  Object.assign(o, extOfRead('session', r.ext, named));
   return o as unknown as ChatSessionDto;
 }
 
@@ -272,10 +310,16 @@ export function storedMessage(m: NewMessage): StoredMessage {
   };
 }
 
+export interface MessageShape {
+  /** Every hidden extension field too, as the document store's insert hands back the documents it built. */
+  allHidden?: boolean;
+}
+
 export function messageDto(
   r: MessageSqlRow,
   orgId: string,
   citationDocs?: Map<string, CitationDto | undefined>,
+  shape: MessageShape = {},
 ): MessageRow {
   const o: Record<string, unknown> = {
     _id: r.id,
@@ -310,6 +354,21 @@ export function messageDto(
   put(o, 'label', r.label);
   // The answer's provenance and its label history stay in their columns: a row read back never carries them.
   put(o, 'labelVer', r.label_ver);
+  put(o, 'consent', consentOf(r.consent));
+  put(o, 'changeRev', r.change_rev);
+  put(o, 'removedAt', r.removed_at);
+  put(o, 'removedBy', r.removed_by);
+  put(o, 'authorUserId', r.author_user_id);
+  put(o, 'requestedBy', r.requested_by);
+  put(o, 'inReplyTo', r.in_reply_to);
+  put(o, 'runId', r.run_id);
+  put(o, 'answerMatchType', r.answer_match_type);
+  put(o, 'errorCode', r.error_code);
+  put(o, 'unavailableTools', r.unavailable_tools);
+  const named = shape.allHidden
+    ? Object.keys(extensionFields().message)
+    : undefined;
+  Object.assign(o, extOfRead('message', r.ext, named));
   return { dto: o as unknown as MessageDto };
 }
 

@@ -1,5 +1,6 @@
-/** Mongo documents of `chatSessions`, `chatSessionMessages` and `citations` as rows of the conversation tables. */
+/** Mongo documents of `chatSessions`, `chatSessionMessages`, `citations` and `chatAnswerClosures` as rows of the conversation tables. */
 import type { Tx as KernelTx } from '../../db';
+import { extOfCopy } from '../extension-fields';
 import {
   ImportPlan,
   ImportStats,
@@ -102,8 +103,12 @@ export function sessionRow(d: NeutralDoc): Row | null {
     erasure_requested_at:
       typeof d.erasureRequestedAt === 'number' ? d.erasureRequestedAt : null,
     harness_seen: obj(d.harnessSeen),
+    project_visible_at: d.projectVisibleAt ?? null,
+    failed_run_by: idText(d.failedRunBy),
+    rev: typeof d.rev === 'number' ? d.rev : 0,
     version: typeof d.__v === 'number' ? d.__v : 0,
     nulls: nullsOf(d),
+    ext: extOfCopy('session', d),
     created_at: d.createdAt,
     updated_at: d.updatedAt ?? d.createdAt,
   };
@@ -183,6 +188,54 @@ export function messageRow(d: NeutralDoc): Row | null {
     consent: obj(d.consent),
     consent_to: arr(d.consentTo),
     share_requests: arr(d.shareRequests),
+    change_rev: typeof d.changeRev === 'number' ? d.changeRev : null,
+    removed_at: d.removedAt ?? null,
+    removed_by: idText(d.removedBy),
+    author_user_id: idText(d.authorUserId),
+    requested_by: idText(d.requestedBy),
+    in_reply_to: idText(d.inReplyTo),
+    run_id: str(d.runId),
+    answer_match_type: str(d.answerMatchType),
+    error_code: str(d.errorCode),
+    unavailable_tools: Array.isArray(d.unavailableTools)
+      ? d.unavailableTools
+      : null,
+    ext: extOfCopy('message', d),
+  };
+}
+
+/** A closure keeps its string id (`rowId@ver`) and every part as stored. */
+export function closureRow(d: NeutralDoc): Row | null {
+  const id = str(d._id);
+  const org = idText(d.orgId);
+  if (
+    !id ||
+    !org ||
+    typeof d.rowId !== 'string' ||
+    typeof d.ver !== 'string' ||
+    typeof d.rev !== 'number' ||
+    typeof d.size !== 'number' ||
+    typeof d.digest !== 'string' ||
+    typeof d.at !== 'string'
+  )
+    return null;
+  return {
+    org_id: org,
+    id,
+    session_id: idText(d.sessionId),
+    row_id: d.rowId,
+    ver: d.ver,
+    rev: d.rev,
+    self: d.self ?? null,
+    add: d.add ?? null,
+    chain: d.chain ?? null,
+    folded: d.folded ?? null,
+    size: d.size,
+    spans: d.spans ?? null,
+    pub: d.pub ?? null,
+    shares: d.shares ?? null,
+    digest: d.digest,
+    at: d.at,
   };
 }
 
@@ -266,6 +319,18 @@ export async function importConversationDocs(
         );
     }
     plan.push({ table: 'conversation.citations', rows });
+  } else if (collection === 'chatAnswerClosures') {
+    const rows: Row[] = [];
+    for (const d of docs) {
+      const r = closureRow(d);
+      if (r) rows.push(r);
+      else
+        skip(
+          d,
+          'chatAnswerClosures document without a usable _id, orgId, rowId, ver, rev, size, digest or at',
+        );
+    }
+    plan.push({ table: 'conversation.answer_closures', rows });
   } else
     throw new Error(
       `the conversation repository does not import '${collection}'`,

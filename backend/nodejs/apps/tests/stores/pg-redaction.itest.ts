@@ -3,7 +3,8 @@
  * whole by a marker, for the owner and a shared viewer alike; another user's question loses the attachments the viewer
  * cannot read; a saved search loses the hits and records its reader cannot read. Covered on a conversation read, the
  * archive list, the search history and a search by id. The controllers run for real over the PostgreSQL conversation and
- * semantic-search stores; only the query service's access check (the AI-service command) and the project lookup are stubbed.
+ * semantic-search stores, each behind the default conversation guard its route mounts; only the query service's access
+ * check (the AI-service command) and the project lookup are stubbed.
  *
  *   PG_TEST_BINS=… PG_TEST_PGBOUNCER=… PG_TEST_MIGRATE_PYTHON=… npm run test:pg-stores
  */
@@ -16,7 +17,9 @@ import {
   listAllArchivesConversation,
   searchHistory,
 } from '../../src/modules/enterprise_search/controller/es_controller';
+import type { RequestHandler } from 'express';
 import { AIServiceCommand } from '../../src/libs/commands/ai_service/ai.service.command';
+import { DefaultConversationGuards } from '../../src/modules/enterprise_search/services/conversation/http/default-conversation-guards';
 import { ProjectService } from '../../src/modules/projects/services/project.service';
 import { PgConversationRepository } from '../../src/libs/repositories/conversation/pg';
 import { PgSemanticSearchRepository } from '../../src/libs/repositories/semantic-search/pg';
@@ -64,7 +67,8 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
       process.env.DOC_STORE = 'postgres';
       setConversationRepository(conversations);
       setSemanticSearchRepository(searches);
-      setUserRepository({ listNamesByIds: () => Promise.resolve([]) } as never);
+      // Nobody's name is known: a reader is told who shared a chat by the directory, which reads people here.
+      setUserRepository({ listNamesByIds: () => Promise.resolve([]), listPeopleByIds: () => Promise.resolve([]) } as never);
       stubProjects();
     });
     afterEach(() => {
@@ -162,6 +166,26 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
       return { org, owner, viewer, cites, session };
     };
 
+    // The default guards, as the routes mount them; the reader is in no project.
+    const guards = new DefaultConversationGuards({
+      projects: {
+        roleOf: () => Promise.resolve(null),
+        assertAtLeast: () => Promise.reject(new Error('no project in these tests')),
+        accessibleProjectIds: () => Promise.resolve([]),
+      },
+    });
+    /** A handler behind its route's guard: it runs only when the guard lets the request through. */
+    const behind =
+      (guard: RequestHandler, handler: (q: never, r: never, n: never) => Promise<unknown>) =>
+      async (req: never, res: never, next: (e?: unknown) => void): Promise<void> => {
+        let passed = false;
+        await guard(req, res, (e?: unknown) => {
+          if (e) next(e);
+          else passed = true;
+        });
+        if (passed) await handler(req, res, next as never);
+      };
+
     const run = async (
       org: string,
       viewer: string,
@@ -197,9 +221,12 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
 
     const ALL = ['rec-ok', 'rec-no', 'att-ok', 'att-no'];
     const lost = { redacted: true, reason: 'no_longer_accessible' };
+    // Anyone but its asker is told it is no longer accessible, as on MongoDB in this repository (the open-source build's
+    // reader check now tells them only that it used sources they can't open: an item for the next sync).
+    const notTheirs = lost;
     const unconfirmed = { redacted: true, reason: 'access_check_unavailable' };
     const readConversation = (w: Awaited<ReturnType<typeof world>>, as: string) =>
-      run(w.org, as, getConversationById(appConfig) as never, {
+      run(w.org, as, behind(guards.authorize('read', 'chat'), getConversationById(appConfig) as never), {
         params: { conversationId: w.session._id },
       });
     /** The answer keeps its marker and nothing it said or used. */
@@ -212,8 +239,7 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
         expect(wire).to.not.contain(leaked);
     };
 
-    // MongoDB only until the follow-up moves chats onto the repositories: chats refuse DOC_STORE=postgres in this version.
-    it.skip('a conversation read hides an answer that used a record its reader cannot read, for the owner too, and drops the viewer’s unreadable attachments', async () => {
+    it('a conversation read hides an answer that used a record its reader cannot read, for the owner too, and drops the viewer’s unreadable attachments', async () => {
       const w = await world();
       const asked = stubAccess(['rec-ok', 'att-ok']);
       const asViewer = await readConversation(w, w.viewer);
@@ -221,7 +247,7 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
       const [question, answer] = asViewer.body.conversation.messages;
       expect(question.content).to.equal('question');
       expect(question.attachments).to.deep.equal([{ recordId: 'att-ok', recordName: 'ok.pdf' }]);
-      expectHidden(answer, lost);
+      expectHidden(answer, notTheirs);
       expect(asked.flat()).to.include.members(['rec-no', 'att-no']);
       expect(JSON.stringify(asViewer.body)).to.not.contain(SECRET);
       expect(JSON.stringify(asViewer.body)).to.not.contain('hidden-name');
@@ -240,8 +266,7 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
       }
     });
 
-    // MongoDB only until the follow-up moves chats onto the repositories: chats refuse DOC_STORE=postgres in this version.
-    it.skip('a failed access check hides the answer as unconfirmed and every attachment of another user', async () => {
+    it('a failed access check hides the answer as unconfirmed and every attachment of another user', async () => {
       const w = await world();
       sinon.stub(AIServiceCommand.prototype, 'execute').callsFake(function (this: { uri: string }) {
         return this.uri.endsWith('/chat/records/access')
@@ -257,8 +282,7 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
       expect(JSON.stringify(r.body)).to.not.contain('hidden-name');
     });
 
-    // MongoDB only until the follow-up moves chats onto the repositories: chats refuse DOC_STORE=postgres in this version.
-    it.skip('the archive list hides the answer of another user’s archived chat, citations stored as bare ids included', async () => {
+    it('the archive list hides the answer of another user’s archived chat, citations stored as bare ids included', async () => {
       const w = await world();
       await inOrg(
         w.org,
@@ -266,7 +290,14 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
         w.owner,
       );
       const listArchived = async () => {
-        const r = await run(w.org, w.viewer, listAllArchivesConversation(appConfig) as never);
+        const r = await run(
+          w.org,
+          w.viewer,
+          behind(
+            guards.listScope('chat', { includeProjects: (_req, extended) => extended, archived: 'only' }),
+            listAllArchivesConversation(appConfig) as never,
+          ),
+        );
         expect(r.failure).to.equal(undefined);
         const mine = r.body.conversations.find((c: any) => c._id === w.session._id);
         expect(mine, 'the shared archived chat is listed').to.not.equal(undefined);
@@ -274,7 +305,7 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
       };
       const asked = stubAccess(['rec-ok']);
       const denied = await listArchived();
-      expectHidden(denied.answer, lost);
+      expectHidden(denied.answer, notTheirs);
       // The check was asked about both bare citation ids, which proves each was resolved to its record in PostgreSQL.
       expect(asked.flat()).to.include.members(['rec-ok', 'rec-no']);
       expect(JSON.stringify(denied.body)).to.not.contain(SECRET);

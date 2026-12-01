@@ -22,17 +22,45 @@ export const sessionOf = (tx?: Tx): ClientSession | undefined =>
   (tx as MongoTx | undefined)?.session;
 
 /**
+ * The fields of the index a duplicate key hit, or its name: a bulk write's error carries no key pattern of its own, only
+ * its write errors', or the index name in its message. Never the values, which may be personal data.
+ */
+function duplicateKeyOf(e: {
+  message?: unknown;
+  keyPattern?: Record<string, unknown>;
+  writeErrors?: Array<{
+    keyPattern?: Record<string, unknown>;
+    err?: { keyPattern?: Record<string, unknown> };
+  }>;
+}): string {
+  const first = e.writeErrors?.[0];
+  const pattern = e.keyPattern ?? first?.err?.keyPattern ?? first?.keyPattern;
+  if (pattern) return Object.keys(pattern).join(',');
+  const message = typeof e.message === 'string' ? e.message : '';
+  return /\bindex: (\S+) dup key/.exec(message)?.[1] ?? '';
+}
+
+/**
  * Typed form of a Mongo driver error; anything else is returned unchanged.
  * Only the key names are kept for a duplicate, never the values (they can be emails).
  */
 export function mapMongoError(error: unknown): unknown {
   const e = error as
-    | { code?: unknown; name?: unknown; keyPattern?: Record<string, unknown> }
+    | {
+        code?: unknown;
+        name?: unknown;
+        message?: unknown;
+        keyPattern?: Record<string, unknown>;
+        writeErrors?: Array<{
+          keyPattern?: Record<string, unknown>;
+          err?: { keyPattern?: Record<string, unknown> };
+        }>;
+      }
     | null
     | undefined;
   if (e?.code === 11000) {
     return new UniqueConstraintError('Duplicate key', {
-      key: Object.keys(e.keyPattern ?? {}).join(','),
+      key: duplicateKeyOf(e),
     });
   }
   if (e?.name === 'VersionError') {
@@ -197,6 +225,11 @@ export async function openMongoConnection(
   if (!db) throw new Error('No database connection');
   return { db, close: () => connection.close() };
 }
+
+/** A failure of MongoDB itself, or an operation that was buffered while the connection was down and timed out. */
+export const isMongoFailure = (error: unknown): boolean =>
+  error instanceof mongoose.mongo.MongoError ||
+  (error instanceof mongoose.Error && error.name === 'MongooseError');
 
 /** Whether a string is a well-formed document id for this store. */
 export const isValidId = (id: string): boolean =>

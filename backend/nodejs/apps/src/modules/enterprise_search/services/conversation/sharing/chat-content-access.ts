@@ -12,12 +12,18 @@ import { getConversationRepository } from '../../../../../libs/repositories/conv
 import { AuthTokenService } from '../../../../../libs/services/authtoken.service';
 import { Logger } from '../../../../../libs/services/logger.service';
 import { AppConfig } from '../../../../tokens_manager/config/config';
+<<<<<<< oss
 import { AIServiceResponse } from '../../../types/conversation.interfaces';
 import {
   CircuitBreaker,
   timeoutOutcome,
   type CheckOutcome,
 } from '../../../utils/access-check-breaker';
+||||||| ee-base
+import { ChatSessionMessage } from '../../../schema/chat.session.message.schema';
+=======
+import { getConversationRepository } from '../../../../../libs/repositories/conversation';
+>>>>>>> ee-change
 
 const logger = Logger.getInstance({ service: 'ChatContentAccess' });
 
@@ -76,12 +82,36 @@ export const collectChatAttachmentRecordIds = (
 
 const loadConversationChatAttachmentRecordIds = async (
   conversationId: string,
+<<<<<<< oss
 ): Promise<string[]> =>
   collectChatAttachmentRecordIds(
     await getConversationRepository().listAttachmentsAndCitedRecords(
       conversationId,
     ),
   );
+||||||| ee-base
+): Promise<string[]> => {
+  const sessionMessages = await ChatSessionMessage.find(
+    { sessionId: conversationId },
+    { attachments: 1, citations: 1 },
+  )
+    .populate({
+      path: 'citations.citationId',
+      model: 'citation',
+      select: 'metadata.recordId metadata.connector',
+    })
+    .lean();
+  return collectChatAttachmentRecordIds(sessionMessages);
+};
+=======
+): Promise<string[]> => {
+  const sessionMessages =
+    await getConversationRepository().listAttachmentsAndCitedRecords(
+      conversationId,
+    );
+  return collectChatAttachmentRecordIds(sessionMessages);
+};
+>>>>>>> ee-change
 
 interface ConversationPermissionSyncOptions {
   appConfig: AppConfig;

@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { MongoTx } from '../../../../src/libs/repositories/mongo';
 import { EventEmitter } from 'events';
 import { expect } from 'chai';
 import sinon from 'sinon';
@@ -363,8 +364,8 @@ describe('OutboxDispatcher', () => {
       startDispatcher(producer);
       const session = new EventEmitter();
 
-      wakeOutbox(session as never);
-      wakeOutbox(session as never);
+      wakeOutbox(new MongoTx(session as never));
+      wakeOutbox(new MongoTx(session as never));
       await settle();
       expect(find.called, 'nothing is looked for before the commit').to.equal(false);
       expect(session.listenerCount('ended')).to.equal(1);
@@ -488,6 +489,9 @@ function memoryOutbox(onEmpty: () => void = () => {}) {
       published.push(id);
     },
     markFailed: async () => {},
+    // A memory queue streams no inserts, and a row is there once written.
+    insertStream: () => undefined,
+    onceWritten: (_tx: unknown, fn: () => void) => fn(),
   } as unknown as OutboxRepository;
   const add = (id: string) =>
     pending.push({

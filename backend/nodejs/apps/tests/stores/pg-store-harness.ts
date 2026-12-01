@@ -171,8 +171,13 @@ export function scoped<T extends object>(repo: T, ledger: OrgLedger, orgArgs: Or
       return (...args: unknown[]) => {
         const org = ledger.orgFor(args, orgArgs[prop]);
         ledger.learn(args);
-        const out = inOrg(org, () => (v as (...a: unknown[]) => unknown).apply(target, args)) as Promise<unknown>;
-        return out.then((r) => {
+        const out = inOrg(org, () => (v as (...a: unknown[]) => unknown).apply(target, args));
+        // A synchronous method (a draft, a list of names) answers at once.
+        if (!(out instanceof Promise)) {
+          ledger.learn(out);
+          return out;
+        }
+        return out.then((r: unknown) => {
           ledger.learn(r);
           return r;
         });
