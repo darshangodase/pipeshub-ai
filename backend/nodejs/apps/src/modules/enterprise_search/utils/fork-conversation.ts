@@ -19,7 +19,7 @@ import type {
   SessionScope,
 } from '../../../libs/repositories/conversation/types';
 import type { ConversationRepository } from '../../../libs/repositories/conversation';
-import { MongoTx, sessionOf } from '../../../libs/repositories/mongo';
+import { sessionOf } from '../../../libs/repositories/mongo';
 import type { Tx } from '../../../libs/repositories/uow';
 import {
   IChatSessionDocument,
@@ -206,12 +206,6 @@ export function stubCollaboratorTurn(
 /** A stored id as text: a string as is, an ObjectId as its hex. */
 const idText = (id: { toString(): string }): string => id.toString();
 
-const senderOf = (message: object): string | null => {
-  // Persisted rows may store a missing sender as null.
-  const sender: unknown = (message as { senderId?: unknown }).senderId;
-  return sender === undefined || sender === null ? null : idText(sender);
-};
-
 function withExpiredApprovals(message: IMessage): IMessage {
   return Array.isArray(message.parts)
     ? { ...message, parts: expirePendingApprovals(message.parts) }
@@ -293,50 +287,11 @@ async function copyForkArtifacts(
   forkId: string,
   rowFilter: RowRange,
 ): Promise<ArtifactCopyMap> {
-<<<<<<< oss
-  const withMarkers = await ChatSessionMessage.find(
-    {
-      sessionId: sourceId,
-      seq: { $lte: lastSeq },
-      ...NOT_REMOVED,
-      ...rowFilter,
-      content: { $regex: '::artifact\\[' },
-    },
-    { content: 1, senderId: 1 },
-  ).lean();
-  // Only the owner's own turns: a collaborator's artifacts are never copied (SS2).
-||||||| ee-base
-  const withMarkers = await ChatSessionMessage.find(
-    {
-      sessionId: sourceId,
-      seq: { $lte: lastSeq },
-      ...NOT_REMOVED,
-      ...rowFilter,
-      content: { $regex: '::artifact\\[' },
-    },
-    { content: 1 },
-  ).lean();
-=======
->>>>>>> ee-change
   const refs = collectArtifactRefs(
-<<<<<<< oss
-    withMarkers
-      .filter((row) => senderOf(row) === null)
-      .map((row) => {
-        const { content } = row as { content?: unknown };
-        return typeof content === 'string' ? content : '';
-      }),
-||||||| ee-base
-    withMarkers.map((row) => {
-      const { content } = row as { content?: unknown };
-      return typeof content === 'string' ? content : '';
-    }),
-=======
     await getConversationRepository().listLiveMarkerContents(sourceId, {
       ...rowFilter,
       seq: { $lte: lastSeq },
     }),
->>>>>>> ee-change
   );
   if (refs.length === 0) {
     return new ArtifactCopyMap([]);
@@ -535,53 +490,18 @@ export async function copySessionUpToMessage(
     ...(artifacts && { id: artifacts.forkId }),
   };
 
-<<<<<<< oss
-  if (fields.sessionType === 'agent') {
-    sessionFields.agentKey = fields.agentKey ?? source.agentKey;
-    sessionFields.conversationSource = 'agent_chat';
-  }
-
-  if (fields.projectId) {
-    sessionFields.projectId = new mongoose.Types.ObjectId(fields.projectId);
-    sessionFields.projectVisibility = 'private';
-  }
-
-  const conversation = (await new ChatSession({
-    ...sessionFields,
-    ...(artifacts && { _id: artifacts.forkId }),
-  }).save(sessionOption)) as IChatSessionDocument;
-  const forkId = conversation._id;
-  const unit = new MongoTx(mongoSession ?? undefined);
-  // The fork keeps the original's executor; its first durable run imports the copied messages.
-  await pinForkExecutor(
-    String(forkId),
-    orgId,
-    await harnessVersionOf(String(sourceId), String(source.orgId), unit),
-    unit,
-  );
-||||||| ee-base
-  if (fields.sessionType === 'agent') {
-    sessionFields.agentKey = fields.agentKey ?? source.agentKey;
-    sessionFields.conversationSource = 'agent_chat';
-  }
-
-  if (fields.projectId) {
-    sessionFields.projectId = new mongoose.Types.ObjectId(fields.projectId);
-    sessionFields.projectVisibility = 'private';
-  }
-
-  const conversation = (await new ChatSession({
-    ...sessionFields,
-    ...(artifacts && { _id: artifacts.forkId }),
-  }).save(sessionOption)) as IChatSessionDocument;
-  const forkId = conversation._id;
-=======
   const conversation = (await repo.createSession(
     sessionFields,
     tx,
   )) as unknown as IChatSessionDocument;
   const forkId = String(conversation._id);
->>>>>>> ee-change
+  // The fork keeps the original's executor; its first durable run imports the copied messages.
+  await pinForkExecutor(
+    forkId,
+    orgId,
+    await harnessVersionOf(sourceId, String(source.orgId), tx),
+    tx,
+  );
   const copies = artifacts?.copies ?? new ArtifactCopyMap([]);
 
   let messageCount = 0;
@@ -607,12 +527,7 @@ export async function copySessionUpToMessage(
     await appendMessages(
       forkId,
       conversation.orgId,
-      await withCopiedCitations(
-        copied,
-        orgId,
-        unit,
-        getConversationRepository(),
-      ),
+      await withCopiedCitations(copied, orgId, tx, getConversationRepository()),
       tx,
     );
     messageCount += rows.length;

@@ -27,7 +27,11 @@ import {
 import { stripNul } from '../../strip-nul';
 import type { Tx } from '../../uow';
 import { citationDocs, citationIdsOf } from '../pg-citations';
-import { shapeUnavailableTool } from '../pg-schema';
+import {
+  HARNESS_MESSAGE_FIELDS,
+  shapeHarnessFields,
+  shapeUnavailableTool,
+} from '../pg-schema';
 import { extOfNewRow, isExtensionField } from '../../extension-fields';
 import { extAfter, NO_EXT_WRITE } from '../../pg-ext';
 import {
@@ -84,9 +88,12 @@ const ROW_SPEC: ReadonlyArray<readonly [string, string]> = [
   ['author_user_id', '::text'],
   ['requested_by', '::text'],
   ['in_reply_to', '::text'],
-  ['run_id', ''],
+  // The agent harness's fields: a collaborator's turn's sender, the answer's label, and the rest (the run, an error's
+  // code, ...) as one object (`shapeHarnessFields`).
+  ['sender_id', '::text'],
+  ['label', '::jsonb'],
+  ['harness', '::jsonb'],
   ['answer_match_type', ''],
-  ['error_code', ''],
   ['unavailable_tools', '::jsonb'],
   ['ext', '::jsonb'],
 ];
@@ -144,9 +151,10 @@ export function rowValues(raw: IMessage, now: Date): unknown[] {
     idOrNull(m.authorUserId),
     idOrNull(m.requestedBy),
     idOrNull(m.inReplyTo),
-    m.runId ?? null,
+    s.senderId !== null ? (oidOf(s.senderId) ?? s.senderId) : null,
+    jsonOrNull(s.label),
+    jsonOrNull(s.harness),
     m.answerMatchType ?? null,
-    m.errorCode ?? null,
     m.unavailableTools
       ? JSON.stringify(m.unavailableTools.map(shapeUnavailableTool))
       : null,
@@ -300,7 +308,7 @@ export interface LabelSqlRow {
 }
 
 export const LABEL_COLS =
-  'm.id, m.session_id, m.message_type, m.label_ver, m.run_id, m.provenance, m.label_history, m.consent, m.consent_to';
+  "m.id, m.session_id, m.message_type, m.label_ver, m.harness ->> 'runId' AS run_id, m.provenance, m.label_history, m.consent, m.consent_to";
 
 /** A row's label fields as the document store reads them: a list it never wrote is absent, and so is who a share covers unless it is with people. */
 export const labelFieldsOf = (r: LabelSqlRow): StoredLabelFields => {
@@ -448,9 +456,9 @@ const FIELD_COLUMNS: Record<string, { col: string; kind: FieldKind }> = {
   authorUserId: { col: 'author_user_id', kind: 'id' },
   requestedBy: { col: 'requested_by', kind: 'id' },
   inReplyTo: { col: 'in_reply_to', kind: 'id' },
-  runId: { col: 'run_id', kind: 'text' },
+  senderId: { col: 'sender_id', kind: 'id' },
+  label: { col: 'label', kind: 'json' },
   answerMatchType: { col: 'answer_match_type', kind: 'text' },
-  errorCode: { col: 'error_code', kind: 'text' },
   unavailableTools: { col: 'unavailable_tools', kind: 'json' },
 };
 
@@ -466,15 +474,46 @@ const fieldColumn = (field: string): { col: string; kind: FieldKind } => {
 /** Whether a written field (or dotted path) is one a build's schema adds, kept in `ext`. */
 const inExt = (field: string): boolean =>
   !(field in FIELD_COLUMNS) &&
+  !HARNESS_MESSAGE_FIELDS.has(field) &&
   isExtensionField('message', field.split('.')[0] as string);
+
+/** Whether a written field is one of the agent harness's, kept in the `harness` column (`shapeHarnessFields`). */
+const inHarness = (field: string): boolean => HARNESS_MESSAGE_FIELDS.has(field);
+
+/** The `harness` column after a write: its keys `unset` removed, then `set` merged in, as the schema shapes them. */
+function harnessAfter(
+  set: Row,
+  unset: readonly string[],
+  p: Params,
+): string | undefined {
+  const shaped = Object.keys(set).length > 0 ? shapeHarnessFields(set) : null;
+  // A field set to a value the schema keeps nothing of (an empty object) reads as removed, as on the document store.
+  const gone = [
+    ...unset,
+    ...Object.keys(set).filter((f) => !shaped || !(f in shaped)),
+  ];
+  if (!shaped && gone.length === 0) return undefined;
+  let expr = `COALESCE(m.harness, '{}'::jsonb)`;
+  if (gone.length > 0) expr = `(${expr} - ${p.add(gone)}::text[])`;
+  if (shaped) expr = `${expr} || ${p.add(JSON.stringify(shaped))}::jsonb`;
+  return `NULLIF(${expr}, '{}'::jsonb)`;
+}
 
 /** The `SET` items of a field write; a removed field takes its column's default. */
 function fieldSet(fields: Row, unset: readonly string[], p: Params): string[] {
   const set: string[] = [];
   const ext = NO_EXT_WRITE();
+  const harnessSet: Row = {};
+  const harnessUnset: string[] = [];
   for (const [field, raw] of Object.entries(fields)) {
     // The document store drops a field set to undefined from the update.
     if (raw === undefined) continue;
+    if (inHarness(field)) {
+      const v = stripNul(raw, 'conversation', 'message');
+      if (v === null) harnessUnset.push(field);
+      else harnessSet[field] = v;
+      continue;
+    }
     if (inExt(field)) {
       ext.set.push([field, stripNul(raw, 'conversation', 'message')]);
       continue;
@@ -515,9 +554,12 @@ function fieldSet(fields: Row, unset: readonly string[], p: Params): string[] {
     }
   }
   for (const field of unset) {
-    if (inExt(field)) ext.unset.push(field);
+    if (inHarness(field)) harnessUnset.push(field);
+    else if (inExt(field)) ext.unset.push(field);
     else set.push(`${fieldColumn(field).col} = DEFAULT`);
   }
+  const harness = harnessAfter(harnessSet, harnessUnset, p);
+  if (harness !== undefined) set.push(`harness = ${harness}`);
   const after = extAfter('m.ext', ext, p);
   if (after !== undefined) set.push(`ext = ${after}`);
   return set;
@@ -694,9 +736,9 @@ export function putFeedback(
 // ---- reads of live rows (a removed row is a marker every read skips)
 
 const LIVE_ROWS = {
-  asc: SQL(`/* pipeshub:conversation.live_rows */ SELECT @{M} FROM conversation.chat_messages m
+  asc: SQL(`/* pipeshub:conversation.live_rows */ SELECT @{M}@{LABEL} FROM conversation.chat_messages m
     WHERE m.org_id = $1 AND m.session_id = $2::text AND m.removed_at IS NULL AND @{WHERE} ORDER BY m.seq OFFSET $3 LIMIT $4`),
-  desc: SQL(`/* pipeshub:conversation.live_rows_desc */ SELECT @{M} FROM conversation.chat_messages m
+  desc: SQL(`/* pipeshub:conversation.live_rows_desc */ SELECT @{M}@{LABEL} FROM conversation.chat_messages m
     WHERE m.org_id = $1 AND m.session_id = $2::text AND m.removed_at IS NULL AND @{WHERE} ORDER BY m.seq DESC OFFSET $3 LIMIT $4`),
 };
 
@@ -716,6 +758,8 @@ export function listLiveRows(
     withCitations?: boolean;
     sort?: 1 | -1;
     edition?: unknown;
+    /** Also each row's `label`, which no other read returns. */
+    withLabels?: boolean;
   },
   tx?: Tx,
 ): Promise<Row[]> {
@@ -733,6 +777,7 @@ export function listLiveRows(
     const { rows } = await k.query<MessageSqlRow>(
       fill(sort === 1 ? LIVE_ROWS.asc : LIVE_ROWS.desc, {
         WHERE: editionRowSql(q.edition, p),
+        LABEL: q.withLabels === true ? ', m.label' : '',
       }),
       p.values,
     );
@@ -914,9 +959,9 @@ export function countLiveRowsIn(
 
 const MARKER_CONTENTS = `/* pipeshub:conversation.live_marker_contents */ SELECT m.content FROM conversation.chat_messages m
   WHERE m.org_id = $1 AND m.session_id = $2::text AND m.removed_at IS NULL AND @{WHERE}
-    AND strpos(m.content, '::artifact[') > 0`;
+    AND strpos(m.content, '::artifact[') > 0 AND m.sender_id IS NULL`;
 
-/** The text of the live rows of a range that carry an artifact marker (`::artifact[`). */
+/** The text of the live rows of a range that carry an artifact marker (`::artifact[`), of the owner's own turns. */
 export function listLiveMarkerContents(
   sessionId: string,
   where: RowRange,
@@ -988,24 +1033,25 @@ export function listLiveRowsOfSessions(
   });
 }
 
-const LIVE_ROWS_BEFORE =
-  SQL(`/* pipeshub:conversation.live_rows_before */ SELECT @{M} FROM conversation.chat_messages m
-  WHERE m.org_id = $1 AND m.session_id = $2::text AND m.seq < $3 AND m.removed_at IS NULL ORDER BY m.seq`);
+const LIVE_ROWS_BEFORE = (withLabels: boolean): string =>
+  SQL(
+    `/* pipeshub:conversation.live_rows_before */ SELECT @{M}@{LABEL} FROM conversation.chat_messages m
+  WHERE m.org_id = $1 AND m.session_id = $2::text AND m.seq < $3 AND m.removed_at IS NULL ORDER BY m.seq`,
+    { LABEL: withLabels ? ', m.label' : '' },
+  );
 
 /** The live rows of a session before a place in it, oldest first: the history a turn is answered from. */
 export function listLiveRowsBefore(
   sessionId: string,
   seq: number,
   tx?: Tx,
+  opts: { withLabels?: boolean } = {},
 ): Promise<Row[]> {
   const sid = oidOf(sessionId);
   if (!sid) return Promise.resolve([]);
   return inUnit(tx, { write: false }, async (k) => {
-    const { rows } = await k.query<MessageSqlRow>(LIVE_ROWS_BEFORE, [
-      k.orgId,
-      sid,
-      seq,
-    ]);
+    const sql = LIVE_ROWS_BEFORE(opts.withLabels === true);
+    const { rows } = await k.query<MessageSqlRow>(sql, [k.orgId, sid, seq]);
     return rows.map((r) => storedRowOf(r, k.orgId));
   });
 }

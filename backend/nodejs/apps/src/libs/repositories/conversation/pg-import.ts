@@ -194,9 +194,7 @@ export function messageRow(d: NeutralDoc): Row | null {
     author_user_id: idText(d.authorUserId),
     requested_by: idText(d.requestedBy),
     in_reply_to: idText(d.inReplyTo),
-    run_id: str(d.runId),
     answer_match_type: str(d.answerMatchType),
-    error_code: str(d.errorCode),
     unavailable_tools: Array.isArray(d.unavailableTools)
       ? d.unavailableTools
       : null,

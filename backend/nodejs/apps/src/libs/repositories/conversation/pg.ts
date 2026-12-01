@@ -102,7 +102,6 @@ import type {
   TurnSessionPatch,
 } from './types';
 import { MAX_ANSWER_LOOKUP, SessionExistsError } from './types';
-import type { StoredMessage } from './pg-rows';
 import type { Importable, ImportStats, NeutralDoc } from '../import';
 import { importConversationDocs } from './pg-import';
 import { decodeExt, extensionFields, extOfNewRow } from '../extension-fields';
@@ -142,88 +141,6 @@ const ACTIVE_RUN_SETTLE_MS = 15_000;
 const ACTIVE_RUN_POLL_MS = 250;
 const LIVE = CONVERSATION_STATUS.INPROGRESS;
 
-<<<<<<< oss
-const SESSION_COLS = `s.id, s.session_type, s.user_id, s.initiator, s.title, s.is_shared, s.share_link, s.is_deleted, s.deleted_by,
-  s.is_archived, s.archived_by, s.last_activity_at, s.status, s.fail_reason, s.next_seq, s.model_info, s.conversation_errors, s.metadata,
-  s.agent_key, s.conversation_source, s.compacted_summary, s.compacted_at_turn_index, s.compacted_at_timestamp, s.project_id,
-  s.project_visibility, s.version, s.nulls, s.is_pinned, s.created_at, s.updated_at`;
-const SHARED_WITH = `COALESCE((SELECT jsonb_agg(jsonb_build_object('userId', m.user_id, 'accessLevel', m.access_level, '_id', m.entry_id) ORDER BY m.pos)
-  FROM conversation.chat_session_members m WHERE m.org_id = $1 AND m.session_id = s.id), '[]'::jsonb) AS shared_with`;
-
-// The label columns (provenance, label_history) are left out on purpose: no statement that returns rows names them.
-const MESSAGE_COLS = `m.id, m.session_id, m.seq, m.message_type, m.content, m.content_format, m.status, m.confidence,
-  m.citations, m.follow_up_questions, m.feedback, m.metadata, m.model_info, m.applied_filters, m.attachments, m.reference_data,
-  m.tools, m.reasoning, m.parts, m.label_ver, m.created_at, m.updated_at, m.sender_id, m.harness`;
-
-const CITATION_COLS = `c.id, c.content, c.chunk_index, c.citation_type, c.metadata, c.version, c.created_at, c.updated_at`;
-
-/** The user is `$5` wherever these are used. */
-const IS_WRITER = `EXISTS (SELECT 1 FROM conversation.chat_session_members w
-  WHERE w.org_id = $1 AND w.session_id = s.id AND w.user_id = $5::text AND w.access_level = 'write')`;
-const IS_MEMBER = `EXISTS (SELECT 1 FROM conversation.chat_session_members w
-  WHERE w.org_id = $1 AND w.session_id = s.id AND w.user_id = $5::text)`;
-/** The owner. A member a chat is shared with can read it but not continue, cancel or regenerate it. */
-const OWNER = `s.user_id = $5::text`;
-/** Who may delete or archive a chat: the person who started it, or a member it was shared with for writing. */
-const INITIATOR_OR_WRITER = `(s.user_id = $5::text AND (s.initiator = $5::text OR ${IS_WRITER}))`;
-/** An agent chat for the owner, or for a member it is shared with (at write level when asked); an archived chat is not shared on. */
-const AGENT_READ = `(s.user_id = $5::text OR (s.is_shared AND NOT s.is_archived AND ${IS_MEMBER}))`;
-const AGENT_WRITE = `(s.user_id = $5::text OR (s.is_shared AND NOT s.is_archived AND ${IS_WRITER}))`;
-
-const MACROS = {
-  S: `${SESSION_COLS}, ${SHARED_WITH}`,
-  SC: SESSION_COLS,
-  M: MESSAGE_COLS,
-  C: CITATION_COLS,
-  OW: OWNER,
-  W: IS_WRITER,
-  MEM: IS_MEMBER,
-};
-const SQL = (text: string, extra: Record<string, string> = {}): string =>
-  fill(text, { ...extra, ...MACROS });
-
-||||||| ee-base
-const SESSION_COLS = `s.id, s.session_type, s.user_id, s.initiator, s.title, s.is_shared, s.share_link, s.is_deleted, s.deleted_by,
-  s.is_archived, s.archived_by, s.last_activity_at, s.status, s.fail_reason, s.next_seq, s.model_info, s.conversation_errors, s.metadata,
-  s.agent_key, s.conversation_source, s.compacted_summary, s.compacted_at_turn_index, s.compacted_at_timestamp, s.project_id,
-  s.project_visibility, s.version, s.nulls, s.is_pinned, s.created_at, s.updated_at`;
-const SHARED_WITH = `COALESCE((SELECT jsonb_agg(jsonb_build_object('userId', m.user_id, 'accessLevel', m.access_level, '_id', m.entry_id) ORDER BY m.pos)
-  FROM conversation.chat_session_members m WHERE m.org_id = $1 AND m.session_id = s.id), '[]'::jsonb) AS shared_with`;
-
-// The label columns (provenance, label_history) are left out on purpose: no statement that returns rows names them.
-const MESSAGE_COLS = `m.id, m.session_id, m.seq, m.message_type, m.content, m.content_format, m.status, m.confidence,
-  m.citations, m.follow_up_questions, m.feedback, m.metadata, m.model_info, m.applied_filters, m.attachments, m.reference_data,
-  m.tools, m.reasoning, m.parts, m.label_ver, m.created_at, m.updated_at`;
-
-const CITATION_COLS = `c.id, c.content, c.chunk_index, c.citation_type, c.metadata, c.version, c.created_at, c.updated_at`;
-
-/** The user is `$5` wherever these are used. */
-const IS_WRITER = `EXISTS (SELECT 1 FROM conversation.chat_session_members w
-  WHERE w.org_id = $1 AND w.session_id = s.id AND w.user_id = $5::text AND w.access_level = 'write')`;
-const IS_MEMBER = `EXISTS (SELECT 1 FROM conversation.chat_session_members w
-  WHERE w.org_id = $1 AND w.session_id = s.id AND w.user_id = $5::text)`;
-/** The owner. A member a chat is shared with can read it but not continue, cancel or regenerate it. */
-const OWNER = `s.user_id = $5::text`;
-/** Who may delete or archive a chat: the person who started it, or a member it was shared with for writing. */
-const INITIATOR_OR_WRITER = `(s.user_id = $5::text AND (s.initiator = $5::text OR ${IS_WRITER}))`;
-/** An agent chat for the owner, or for a member it is shared with (at write level when asked); an archived chat is not shared on. */
-const AGENT_READ = `(s.user_id = $5::text OR (s.is_shared AND NOT s.is_archived AND ${IS_MEMBER}))`;
-const AGENT_WRITE = `(s.user_id = $5::text OR (s.is_shared AND NOT s.is_archived AND ${IS_WRITER}))`;
-
-const MACROS = {
-  S: `${SESSION_COLS}, ${SHARED_WITH}`,
-  SC: SESSION_COLS,
-  M: MESSAGE_COLS,
-  C: CITATION_COLS,
-  OW: OWNER,
-  W: IS_WRITER,
-  MEM: IS_MEMBER,
-};
-const SQL = (text: string, extra: Record<string, string> = {}): string =>
-  fill(text, { ...extra, ...MACROS });
-
-=======
->>>>>>> ee-change
 /** Parameters, in this order, of every `FIND`: org, id, kind or null, agent key or null, user. */
 const FIND = `/* pipeshub:conversation.find_session */ SELECT @{S} FROM conversation.chat_sessions s
   WHERE s.org_id = $1 AND s.id = $2::text AND ($3::text IS NULL OR s.session_type = $3) AND ($4::text IS NULL OR s.agent_key = $4)
@@ -462,7 +379,7 @@ export function countStatement(q: SessionListQuery): {
 // ---- labels, runs, shares and closures: what the reader check reads of a chat's answers
 
 const LABEL_READ_COLS = `m.id, m.session_id, m.seq, m.message_type, m.content, m.parts, m.label_ver, m.provenance, m.label_history,
-  m.requested_by, m.author_user_id, m.run_id, m.consent, m.consent_to, m.created_at, m.removed_at, m.ext`;
+  m.requested_by, m.author_user_id, m.harness ->> 'runId' AS run_id, m.consent, m.consent_to, m.created_at, m.removed_at, m.ext`;
 
 const LIST_MESSAGE_LABELS = SQL(
   `/* pipeshub:conversation.list_message_labels */ SELECT @{L} FROM conversation.chat_messages m
@@ -473,7 +390,7 @@ const LIST_MESSAGE_LABELS = SQL(
 const LIST_MESSAGES_OF_RUNS = SQL(
   `/* pipeshub:conversation.list_messages_of_runs */ SELECT @{L} FROM conversation.chat_messages m
     WHERE m.org_id = $1 AND m.session_id = ANY($2::text[]) AND m.message_type IN ('bot_response', 'error')
-      AND (m.run_id = ANY($3::text[])
+      AND (m.harness ->> 'runId' = ANY($3::text[])
         OR EXISTS (SELECT 1 FROM jsonb_array_elements(m.label_history) e WHERE e ->> 'runId' = ANY($3::text[])))`,
   { L: LABEL_READ_COLS },
 );
@@ -595,22 +512,12 @@ interface ClosureSqlRow {
   at: Date;
 }
 
-<<<<<<< oss
 /** A ledger as stored: its three fields only. */
 const plainLedger = (l: HarnessLedgerDto): HarnessLedgerDto => ({
   seq: l.seq,
   digest: l.digest,
   ...(l.diverged === true ? { diverged: true } : {}),
 });
-
-/** The sender, label and harness columns of a message row, in that order. */
-const harnessParams = (
-  s: StoredMessage,
-): [string | null, string | null, string | null] => [
-  s.senderId !== null ? (oidOf(s.senderId) ?? s.senderId) : null,
-  s.label !== null ? JSON.stringify(s.label) : null,
-  s.harness !== null ? JSON.stringify(s.harness) : null,
-];
 
 /**
  * Deployment-wide sweeps (erasure requests, the backfill's scan of every org) as the jobs role, whose row policy admits
@@ -664,22 +571,6 @@ const deletionDto = (r: DeletionSqlRow): SessionDeletionDto => ({
   citations: r.citations,
 });
 
-const citationIdsOf = (
-  rows: Array<Pick<MessageSqlRow, 'citations'>>,
-): string[] =>
-  rows.flatMap((r) =>
-    r.citations.map((c) =>
-      typeof c.citationId === 'string' ? c.citationId : '',
-    ),
-  );
-||||||| ee-base
-const citationIdsOf = (rows: MessageSqlRow[]): string[] =>
-  rows.flatMap((r) =>
-    r.citations.map((c) =>
-      typeof c.citationId === 'string' ? c.citationId : '',
-    ),
-  );
-=======
 const closureDocOf = (r: ClosureSqlRow, orgId: string): AnswerClosureDoc => ({
   _id: r.id,
   orgId,
@@ -713,7 +604,6 @@ const REPLACE_MESSAGE = SQL(
     WHERE m.org_id = $1 AND m.id = $2::text RETURNING @{M}`,
   { SETS: rowWriter.rowAssignments(4) },
 );
->>>>>>> ee-change
 
 /** Which of `ids` a message of the unit's org names, the messages of `exceptSession` aside (`chat_messages_citation_refs`). */
 async function namedCitations(
@@ -867,7 +757,7 @@ export class PgConversationRepository
   updateSession(
     ref: SessionRef,
     patch: SessionPatch,
-    opts?: { tx?: Tx; runValidators?: boolean },
+    opts?: { tx?: Tx; runValidators?: boolean; timestamps?: boolean },
   ): Promise<ChatSessionDto | null> {
     return scopedReads.updateSession(ref, patch, opts);
   }
@@ -1046,8 +936,9 @@ export class PgConversationRepository
     sessionId: string,
     seq: number,
     tx?: Tx,
+    opts?: { withLabels?: boolean },
   ): Promise<Array<Record<string, unknown>>> {
-    return rowWriter.listLiveRowsBefore(sessionId, seq, tx);
+    return rowWriter.listLiveRowsBefore(sessionId, seq, tx, opts);
   }
 
   countLiveRows(sessionId: string, orgId: string): Promise<number> {
@@ -1098,17 +989,9 @@ export class PgConversationRepository
     const { rows } = await k.query<SessionRow>(
       SQL(`/* pipeshub:conversation.open_session */ INSERT INTO conversation.chat_sessions AS s
         (org_id, id, session_type, user_id, initiator, title, last_activity_at, status, model_info, agent_key, conversation_source,
-<<<<<<< oss
-         project_id, project_visibility, metadata, created_at, updated_at, harness_version, harness_ledger)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14::jsonb, $15, $15, $16, $17::jsonb)
+         project_id, project_visibility, metadata, created_at, updated_at, harness_version, harness_ledger, ext)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14::jsonb, $15, $15, $16, $17::jsonb, $18::jsonb)
         ON CONFLICT (org_id, id) DO NOTHING
-||||||| ee-base
-         project_id, project_visibility, metadata, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14::jsonb, $15, $15)
-=======
-         project_id, project_visibility, metadata, ext, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14::jsonb, $16::jsonb, $15, $15)
->>>>>>> ee-change
         RETURNING @{S}`),
       [
         k.orgId,
@@ -1126,28 +1009,18 @@ export class PgConversationRepository
         fields.projectVisibility ?? null,
         fields.metadata ? JSON.stringify(fields.metadata) : null,
         now,
-<<<<<<< oss
         fields.harnessVersion ?? null,
         fields.harnessLedger
           ? JSON.stringify(plainLedger(fields.harnessLedger))
           : null,
-||||||| ee-base
-=======
         // A build's own fields come apart from the shared ones; the document store spreads them into the document.
         JSON.stringify(extOfNewRow('session', fields.edition ?? {})),
->>>>>>> ee-change
       ],
     );
-<<<<<<< oss
     // A caller's id some session already holds (a new id never collides): nothing is written, the caller is told.
     if (rows[0] === undefined) throw new SessionExistsError(id);
-    return sessionDto(rows[0], k.orgId, {
-||||||| ee-base
-    return sessionDto(rows[0] as SessionRow, k.orgId, {
-=======
     // A new document holds every field, the hidden ones too.
-    return sessionDto(rows[0] as SessionRow, k.orgId, {
->>>>>>> ee-change
+    return sessionDto(rows[0], k.orgId, {
       ...DOC_SHAPE,
       withInternals: true,
       named: Object.keys(extensionFields().session),
@@ -1884,36 +1757,23 @@ export class PgConversationRepository
     if (!oid) return { sessions: 0, messages: 0 };
     return inUnit(tx, { write: true }, async (k) => {
       assertOrg(k, orgId);
-<<<<<<< oss
       const messages = await k.query(
         '/* pipeshub:conversation.discard_session_messages */ DELETE FROM conversation.chat_messages WHERE org_id = $1 AND session_id = $2::text',
         [k.orgId, oid],
       );
-      await this.dropCitations(k, citationIdsOf(messages.rows));
-      // Members follow the session (the foreign key cascades).
+      // Members follow the session (the foreign key cascades); its answers' closures do not.
       const sessions = await k.query(
-||||||| ee-base
-      // Members, messages and their rows follow the session (foreign keys cascade).
-      await k.query(
-=======
-      // Members, messages and their rows follow the session (foreign keys cascade); its answers' closures do not.
-      await k.query(
->>>>>>> ee-change
         '/* pipeshub:conversation.discard_session */ DELETE FROM conversation.chat_sessions WHERE org_id = $1 AND id = $2::text',
         [k.orgId, oid],
       );
-<<<<<<< oss
-      return {
-        sessions: sessions.rowCount ?? 0,
-        messages: messages.rowCount ?? 0,
-      };
-||||||| ee-base
-=======
       await k.query(
         '/* pipeshub:conversation.discard_session_closures */ DELETE FROM conversation.answer_closures WHERE org_id = $1 AND session_id = $2::text',
         [k.orgId, oid],
       );
->>>>>>> ee-change
+      return {
+        sessions: sessions.rowCount ?? 0,
+        messages: messages.rowCount ?? 0,
+      };
     });
   }
 
@@ -2240,92 +2100,6 @@ export class PgConversationRepository
   ): Promise<MessageDto> {
     const m = sealAnswerForStorage(
       stripNul(message, 'conversation', 'message'),
-<<<<<<< oss
-    );
-    const s = storedMessage(m);
-    const now = new Date();
-    const { rows } = await k.query<MessageSqlRow>(
-      SQL(`/* pipeshub:conversation.insert_message */ INSERT INTO conversation.chat_messages AS m
-        (org_id, session_id, seq, id, message_type, content, content_format, status, confidence, citations,
-         follow_up_questions, feedback, metadata, model_info, applied_filters, attachments, reference_data, tools, reasoning, parts,
-         created_at, updated_at, sender_id, label, harness, label_ver, provenance, label_history)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb,
-                $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22, $23, $24::jsonb, $25::jsonb, $26, $27::jsonb, $28::jsonb)
-        RETURNING @{M}`),
-      [
-        k.orgId,
-        sessionId,
-        seq,
-        newObjectId(),
-        m.messageType,
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- callers can omit the text; the document schema defaulted it to ''
-        m.content ?? '',
-        m.contentFormat ?? 'MARKDOWN',
-        m.status ?? null,
-        m.confidence ?? null,
-        JSON.stringify(s.citations),
-        JSON.stringify(s.followUpQuestions),
-        JSON.stringify(s.feedback),
-        s.metadata ? JSON.stringify(s.metadata) : null,
-        JSON.stringify(s.modelInfo),
-        JSON.stringify(s.appliedFilters),
-        JSON.stringify(s.attachments),
-        JSON.stringify(s.referenceData),
-        JSON.stringify(s.tools),
-        JSON.stringify(s.reasoning),
-        JSON.stringify(s.parts),
-        m.createdAt ?? now,
-        m.updatedAt ?? now,
-        ...harnessParams(s),
-        m.labelVer ?? null,
-        m.provenance ? JSON.stringify(m.provenance) : null,
-        JSON.stringify(m.labelHistory ?? []),
-      ],
-    );
-    return messageDto(rows[0] as MessageSqlRow, k.orgId).dto;
-||||||| ee-base
-    );
-    const s = storedMessage(m);
-    const now = new Date();
-    const { rows } = await k.query<MessageSqlRow>(
-      SQL(`/* pipeshub:conversation.insert_message */ INSERT INTO conversation.chat_messages AS m
-        (org_id, session_id, seq, id, message_type, content, content_format, status, confidence, citations,
-         follow_up_questions, feedback, metadata, model_info, applied_filters, attachments, reference_data, tools, reasoning, parts,
-         created_at, updated_at, label_ver, provenance, label_history)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb,
-                $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22, $23, $24::jsonb, $25::jsonb)
-        RETURNING @{M}`),
-      [
-        k.orgId,
-        sessionId,
-        seq,
-        newObjectId(),
-        m.messageType,
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- callers can omit the text; the document schema defaulted it to ''
-        m.content ?? '',
-        m.contentFormat ?? 'MARKDOWN',
-        m.status ?? null,
-        m.confidence ?? null,
-        JSON.stringify(s.citations),
-        JSON.stringify(s.followUpQuestions),
-        JSON.stringify(s.feedback),
-        s.metadata ? JSON.stringify(s.metadata) : null,
-        JSON.stringify(s.modelInfo),
-        JSON.stringify(s.appliedFilters),
-        JSON.stringify(s.attachments),
-        JSON.stringify(s.referenceData),
-        JSON.stringify(s.tools),
-        JSON.stringify(s.reasoning),
-        JSON.stringify(s.parts),
-        m.createdAt ?? now,
-        m.updatedAt ?? now,
-        m.labelVer ?? null,
-        m.provenance ? JSON.stringify(m.provenance) : null,
-        JSON.stringify(m.labelHistory ?? []),
-      ],
-    );
-    return messageDto(rows[0] as MessageSqlRow, k.orgId).dto;
-=======
     ) as unknown as IMessage & { _id?: unknown; changeRev?: number };
     // Every field the row carries, as the document store keeps every field its schema names (a fork's copies keep
     // who wrote and asked each row).
@@ -2339,7 +2113,6 @@ export class PgConversationRepository
     ]);
     return messageDto(rows[0] as MessageSqlRow, k.orgId, undefined, INSERTED)
       .dto;
->>>>>>> ee-change
   }
 
   async appendMessages(
@@ -2381,85 +2154,6 @@ export class PgConversationRepository
       const archive = replacedLabelHistory(rowWriter.labelFieldsOf(current));
       const stamped = sealAnswerForStorage(
         stripNul(msg, 'conversation', 'message'),
-<<<<<<< oss
-      );
-      const s = storedMessage(stamped);
-      const now = new Date();
-      const { rows } = await k.query<MessageSqlRow>(
-        SQL(`/* pipeshub:conversation.replace_message */ UPDATE conversation.chat_messages m SET
-            message_type = $3, content = $4, content_format = $5, status = $6, confidence = $7, citations = $8::jsonb,
-            follow_up_questions = $9::jsonb, feedback = $10::jsonb, metadata = $11::jsonb, model_info = $12::jsonb, applied_filters = $13::jsonb,
-            attachments = $14::jsonb, reference_data = $15::jsonb, tools = $16::jsonb, reasoning = $17::jsonb, parts = $18::jsonb,
-            created_at = $19, updated_at = $20, sender_id = $21, label = $22::jsonb, harness = $23::jsonb,
-            label_ver = $24, provenance = $25::jsonb, label_history = $26::jsonb
-          WHERE m.org_id = $1 AND m.id = $2::text RETURNING @{M}`),
-        [
-          k.orgId,
-          oid,
-          stamped.messageType,
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- callers can omit the text; the document schema defaulted it to ''
-          stamped.content ?? '',
-          stamped.contentFormat ?? 'MARKDOWN',
-          stamped.status ?? null,
-          stamped.confidence ?? null,
-          JSON.stringify(s.citations),
-          JSON.stringify(s.followUpQuestions),
-          JSON.stringify(s.feedback),
-          s.metadata ? JSON.stringify(s.metadata) : null,
-          JSON.stringify(s.modelInfo),
-          JSON.stringify(s.appliedFilters),
-          JSON.stringify(s.attachments),
-          JSON.stringify(s.referenceData),
-          JSON.stringify(s.tools),
-          JSON.stringify(s.reasoning),
-          JSON.stringify(s.parts),
-          stamped.createdAt ?? now,
-          stamped.updatedAt ?? now,
-          ...harnessParams(s),
-          stamped.labelVer ?? null,
-          stamped.provenance ? JSON.stringify(stamped.provenance) : null,
-          JSON.stringify(archive ?? []),
-        ],
-      );
-||||||| ee-base
-      );
-      const s = storedMessage(stamped);
-      const now = new Date();
-      const { rows } = await k.query<MessageSqlRow>(
-        SQL(`/* pipeshub:conversation.replace_message */ UPDATE conversation.chat_messages m SET
-            message_type = $3, content = $4, content_format = $5, status = $6, confidence = $7, citations = $8::jsonb,
-            follow_up_questions = $9::jsonb, feedback = $10::jsonb, metadata = $11::jsonb, model_info = $12::jsonb, applied_filters = $13::jsonb,
-            attachments = $14::jsonb, reference_data = $15::jsonb, tools = $16::jsonb, reasoning = $17::jsonb, parts = $18::jsonb,
-            created_at = $19, updated_at = $20, label_ver = $21, provenance = $22::jsonb, label_history = $23::jsonb
-          WHERE m.org_id = $1 AND m.id = $2::text RETURNING @{M}`),
-        [
-          k.orgId,
-          oid,
-          stamped.messageType,
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- callers can omit the text; the document schema defaulted it to ''
-          stamped.content ?? '',
-          stamped.contentFormat ?? 'MARKDOWN',
-          stamped.status ?? null,
-          stamped.confidence ?? null,
-          JSON.stringify(s.citations),
-          JSON.stringify(s.followUpQuestions),
-          JSON.stringify(s.feedback),
-          s.metadata ? JSON.stringify(s.metadata) : null,
-          JSON.stringify(s.modelInfo),
-          JSON.stringify(s.appliedFilters),
-          JSON.stringify(s.attachments),
-          JSON.stringify(s.referenceData),
-          JSON.stringify(s.tools),
-          JSON.stringify(s.reasoning),
-          JSON.stringify(s.parts),
-          stamped.createdAt ?? now,
-          stamped.updatedAt ?? now,
-          stamped.labelVer ?? null,
-          stamped.provenance ? JSON.stringify(stamped.provenance) : null,
-          JSON.stringify(archive ?? []),
-        ],
-      );
-=======
       ) as unknown as IMessage & { changeRev?: number };
       // Wholesale, as the document store replaces a row: a field the new content does not carry is gone.
       const { rows } = await k.query<MessageSqlRow>(REPLACE_MESSAGE, [
@@ -2471,7 +2165,6 @@ export class PgConversationRepository
           new Date(),
         ),
       ]);
->>>>>>> ee-change
       return rows[0] ? messageDto(rows[0], k.orgId).dto : null;
     });
   }

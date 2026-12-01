@@ -462,8 +462,9 @@ export class MongoConversationRepository implements ConversationRepository {
     sessionId: string,
     seq: number,
     tx?: Tx,
+    opts?: { withLabels?: boolean },
   ): Promise<Array<Record<string, unknown>>> {
-    return rowWriter.listLiveRowsBefore(sessionId, seq, tx);
+    return rowWriter.listLiveRowsBefore(sessionId, seq, tx, opts);
   }
 
   listCitationIdsOf(sessionId: string, tx?: Tx): Promise<string[]> {
@@ -548,7 +549,7 @@ export class MongoConversationRepository implements ConversationRepository {
   updateSession(
     ref: SessionRef,
     patch: SessionPatch,
-    opts?: { tx?: Tx; runValidators?: boolean },
+    opts?: { tx?: Tx; runValidators?: boolean; timestamps?: boolean },
   ): Promise<ChatSessionDto | null> {
     return scopedReads.updateSession(ref, patch, opts);
   }

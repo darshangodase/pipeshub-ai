@@ -197,16 +197,6 @@ export const chatSessions: CollectionMapping = {
   ],
   dropped: [
     {
-      path: 'failedRunBy',
-      reason:
-        "who asked the run that left the chat failed (only they are told of it); the PostgreSQL store keeps no such field, and a moved chat's failure reads as one there does",
-    },
-    {
-      path: 'projectVisibleAt',
-      reason:
-        'when the chat last became visible to its project, which decides who reads it as a reader from before; the PostgreSQL store keeps no such field',
-    },
-    {
       path: 'compareOf',
       reason:
         'Compare models is off on the PostgreSQL document store; branches are not copied yet',
@@ -215,11 +205,6 @@ export const chatSessions: CollectionMapping = {
       path: 'compareFromMessageId',
       reason:
         'Compare models is off on the PostgreSQL document store; branches are not copied yet',
-    },
-    {
-      path: 'rev',
-      reason:
-        "the chat's change counter for readers holding a copy; the PostgreSQL store keeps none, and a moved chat is read whole",
     },
   ],
   transforms: [
@@ -278,16 +263,14 @@ export const chatSessionMessages: CollectionMapping = {
     { col: 'consent', path: 'consent', type: 'json' },
     jsonArray('consent_to', 'consentTo'),
     jsonArray('share_requests', 'shareRequests'),
-    // The change stamp, who wrote and asked each row, the run that wrote it, and a removed row's marker.
+    // The change stamp, who wrote and asked each row, and a removed row's marker (the run that wrote it is in `harness`).
     { col: 'change_rev', path: 'changeRev', type: 'int' },
     { col: 'removed_at', path: 'removedAt', type: 'date' },
     { col: 'removed_by', path: 'removedBy', type: 'oid' },
     { col: 'author_user_id', path: 'authorUserId', type: 'oid' },
     { col: 'requested_by', path: 'requestedBy', type: 'oid' },
     { col: 'in_reply_to', path: 'inReplyTo', type: 'oid' },
-    { col: 'run_id', path: 'runId', type: 'text' },
     { col: 'answer_match_type', path: 'answerMatchType', type: 'text' },
-    { col: 'error_code', path: 'errorCode', type: 'text' },
     { col: 'unavailable_tools', path: 'unavailableTools', type: 'json' },
   ],
   derived: [],

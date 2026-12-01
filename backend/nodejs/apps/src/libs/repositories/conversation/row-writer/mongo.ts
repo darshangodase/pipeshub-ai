@@ -415,6 +415,8 @@ export async function listLiveRows(
     withCitations?: boolean;
     sort?: 1 | -1;
     edition?: unknown;
+    /** Also each row's `label`, which no other read returns. */
+    withLabels?: boolean;
   },
   tx?: Tx,
 ): Promise<Array<Record<string, unknown>>> {
@@ -440,6 +442,9 @@ export async function listLiveRows(
       model: 'citation',
       select: '-__v',
     });
+  }
+  if (q.withLabels) {
+    query = query.select('+label') as typeof query;
   }
   const session = sessionOf(tx);
   if (session) {
@@ -585,6 +590,8 @@ export async function listLiveMarkerContents(
       sessionId,
       ...rangeFilter(where),
       content: { $regex: '::artifact\\[' },
+      // The owner's own turns only: a collaborator's artifacts are never copied (SS2).
+      senderId: null,
     },
     { content: 1 },
   ).lean();
@@ -634,12 +641,16 @@ export async function listLiveRowsBefore(
   sessionId: string,
   seq: number,
   tx?: Tx,
+  opts: { withLabels?: boolean } = {},
 ): Promise<Array<Record<string, unknown>>> {
   let query = ChatSessionMessage.find({
     sessionId,
     seq: { $lt: seq },
     ...NOT_REMOVED,
   }).sort({ seq: 1 });
+  if (opts.withLabels) {
+    query = query.select('+label') as typeof query;
+  }
   const session = sessionOf(tx);
   if (session) {
     query = query.session(session);

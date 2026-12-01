@@ -1,15 +1,9 @@
-<<<<<<< oss
-import mongoose, { Types } from 'mongoose';
 import {
   scheduledTurnOf,
   scheduledTurnOrigin,
 } from '../../agent-harness/transport/scheduled-turn-mark';
-||||||| ee-base
-import mongoose, { Types } from 'mongoose';
-=======
 import type { NewSession } from '../../../libs/repositories/conversation';
 import { toDriverId } from '../../../libs/repositories/mongo';
->>>>>>> ee-change
 import { CONVERSATION_STATUS } from '../constants/constants';
 import { conversationExtensions } from '../services/conversation/conversation-extensions';
 import {
@@ -27,33 +21,21 @@ export type { FirstTurnInput } from '../services/conversation/turn/turn-extensio
  * A schedule's classic turn (ADR-SCH-02 D3): its conversation takes the id derived from the firing, so a second start
  * of the firing meets the one the first made, is named after the schedule and records which schedule made it.
  */
-const scheduledSessionFields = (
-  input: FirstTurnInput,
-): Partial<IChatSession> & { _id?: Types.ObjectId } => {
+const scheduledSessionFields = (input: FirstTurnInput): Partial<NewSession> => {
   const mark = scheduledTurnOf(input.req);
   if (mark === null) return {};
   return {
-    _id: new Types.ObjectId(mark.conversationId),
+    id: mark.conversationId,
     title: mark.title,
-    metadata: new Map(Object.entries({ origin: scheduledTurnOrigin(mark) })),
+    metadata: { origin: scheduledTurnOrigin(mark) },
   };
 };
 
 const sessionFields = (
   input: FirstTurnInput,
-<<<<<<< oss
-  authorUserId: Types.ObjectId,
-  orgId: Types.ObjectId,
-): Partial<IChatSession> & { _id?: Types.ObjectId } => {
-||||||| ee-base
-  authorUserId: Types.ObjectId,
-  orgId: Types.ObjectId,
-): Partial<IChatSession> => {
-=======
   authorUserId: string,
   orgId: string,
 ): NewSession => {
->>>>>>> ee-change
   const { target, link } = input;
   const body = input.body as FollowUpBody;
   return {
@@ -94,14 +76,8 @@ export async function createPlainFirstTurn(
     body.appliedFilters,
     body.chatMode,
     input.attachments,
-<<<<<<< oss
     input.command,
-    { authorUserId },
-||||||| ee-base
-    { authorUserId },
-=======
     { authorUserId: toDriverId(authorUserId) },
->>>>>>> ee-change
   );
   const { conversation, userRow } = await openConversation(
     sessionFields(input, authorUserId, orgId),
