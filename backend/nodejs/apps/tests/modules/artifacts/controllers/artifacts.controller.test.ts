@@ -13,7 +13,6 @@ import {
 } from '../../../../src/modules/artifacts/controllers/artifacts.controller';
 import { ConversationTitleService } from '../../../../src/modules/artifacts/services/conversation-title.service';
 import { ChatSession } from '../../../../src/modules/enterprise_search/schema/chat.session.schema';
-import { readFilter } from '../../../../src/modules/enterprise_search/services/conversation/http/default-conversation-guards';
 import { matchesFilter } from '../../enterprise_search/controller/chat-test-harness';
 import type { SessionReadScope } from '../../../../src/libs/repositories/conversation';
 import { readScopeFilter } from '../../../../src/libs/repositories/conversation/scoped/mongo';
@@ -512,14 +511,17 @@ describe('ConversationTitleService: who gets a title, over the filter as the sto
     sinon.stub(ChatSession, 'find').callsFake(((filter: Record<string, unknown>) => ({
       lean: () => Promise.resolve([doc].filter((row) => matchesFilter(row, filter as never))),
     })) as never);
-    const caller = { userId: CALLER_ID, orgId: ORG, teamIds: [] };
+    const readScope: SessionReadScope = {
+      orgId: ORG,
+      userId: CALLER_ID,
+      target: { kind: 'any' },
+      owned: true,
+      shared: true,
+      shareRows: true,
+      projectIds: accessibleProjectIds,
+    };
     return ConversationTitleService.batchTitles([CONVERSATION_ID], {
-      readFilter: readFilter(caller, { kind: 'any' }, {
-        accessibleProjectIds,
-        includeOwned: true,
-        includeShared: true,
-        includeShareRows: true,
-      }) as never,
+      readScope,
       userId: CALLER_ID,
       accessibleProjectIds,
     });

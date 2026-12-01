@@ -82,9 +82,9 @@ import { bindingProof, ringBindingKey } from '../../../../src/modules/agent-harn
 import { ensureRigSecretKey } from './rig-secret-key';
 import { CONVERSATION_TYPES } from '../../../../src/modules/enterprise_search/services/conversation/conversation.types';
 import { DefaultConversationGuards } from '../../../../src/modules/enterprise_search/services/conversation/http/default-conversation-guards';
-import { MongoConversationHistory } from '../../../../src/modules/enterprise_search/services/conversation/persistence/message-history';
+import { ConversationHistory } from '../../../../src/modules/enterprise_search/services/conversation/persistence/message-history';
 import { ProjectServiceAccessAdapter } from '../../../../src/modules/projects/services/project-access.adapter';
-import { MongoUserDirectory } from '../../../../src/modules/user_management/services/user-directory.service';
+import { UserDirectory } from '../../../../src/modules/user_management/services/user-directory.service';
 
 export type Role = 'owner' | 'peer' | 'admin' | 'member' | 'orgAdmin';
 
@@ -243,8 +243,8 @@ export async function startCrossTenantRig(tenants: readonly Tenant[]): Promise<C
     .bind(CONVERSATION_TYPES.ConversationGuards)
     .toConstantValue(new DefaultConversationGuards({ projects: new ProjectServiceAccessAdapter() }));
   container.bind(CONVERSATION_TYPES.ConversationTurnDeps).toConstantValue({
-    feed: new MongoConversationHistory(),
-    users: new MongoUserDirectory(),
+    feed: new ConversationHistory(),
+    users: new UserDirectory(),
     appConfig: container.get('AppConfig'),
   });
   bindAgentHarness(container, {

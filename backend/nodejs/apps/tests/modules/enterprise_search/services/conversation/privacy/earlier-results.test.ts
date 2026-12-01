@@ -36,7 +36,9 @@ describe('the earlier tool results a turn is given', () => {
   it('mark every row the turn given them writes, and no row of any other turn', () => {
     const row = { messageType: 'bot_response', content: 'It is 4.2M.' } as unknown as IMessage
     const asker = new Types.ObjectId()
-    expect(stampTurnRow(row, { requestedBy: asker, earlierResults: true })).to.include({ earlierResults: true, requestedBy: asker })
+    const stamped = stampTurnRow(row, { requestedBy: asker, earlierResults: true })
+    expect(stamped).to.include({ earlierResults: true })
+    expect(String(stamped.requestedBy)).to.equal(String(asker))
     expect(stampTurnRow(row, { requestedBy: asker })).to.not.have.property('earlierResults')
   })
 })

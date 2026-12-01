@@ -64,7 +64,7 @@ import { registerUpstreams } from '../../../src/libs/http/upstream-call';
 import { registerAppUpstreams } from '../../../src/modules/tokens_manager/config/config';
 import { SLACK_CALLER_WITHOUT_ACCOUNT_REFUSED } from '../../support/edition-defaults';
 import { CONVERSATION_TYPES } from '../../../src/modules/enterprise_search/services/conversation/conversation.types';
-import { MongoUserDirectory } from '../../../src/modules/user_management/services/user-directory.service';
+import { UserDirectory } from '../../../src/modules/user_management/services/user-directory.service';
 import { realGuards } from '../enterprise_search/helpers/guarded-chat';
 import { turnDeps } from '../enterprise_search/helpers/turn-deps';
 
@@ -245,7 +245,7 @@ async function startRig(mode: ControlPlanePin, options: RigOptions = {}): Promis
   container.bind(CONVERSATION_TYPES.ConversationGuards).toConstantValue(realGuards());
   container
     .bind(CONVERSATION_TYPES.ConversationTurnDeps)
-    .toConstantValue(turnDeps({ users: new MongoUserDirectory(), appConfig }));
+    .toConstantValue(turnDeps({ users: new UserDirectory(), appConfig }));
   container.bind('AuthMiddleware').toConstantValue(
     new AuthMiddleware(quiet, tokens, () => ({ verifyAccessToken: async (token: string) => jwt.verify(token, JWT_SECRET) }) as never),
   );

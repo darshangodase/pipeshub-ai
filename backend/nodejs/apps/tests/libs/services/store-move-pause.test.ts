@@ -167,7 +167,7 @@ describe('background writers pause while the document store is moved (F3)', () =
     sinon.stub(fence(), 'mongoStoreMoving').resolves(true);
     const outbox = require('../../../src/libs/repositories/outbox') as typeof import('../../../src/libs/repositories/outbox');
     const claimNext = sinon.stub().resolves(null);
-    outbox.setOutboxRepository({ claimNext } as never);
+    outbox.setOutboxRepository({ claimNext, insertStream: () => undefined } as never);
     try {
       const { OutboxDispatcher } = (fresh('../../../src/libs/services/outbox/outbox.dispatcher') as typeof import('../../../src/libs/services/outbox/outbox.dispatcher'));
       const d = new OutboxDispatcher({ publish: sinon.stub() } as never, createMockLogger() as never);

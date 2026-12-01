@@ -6,7 +6,6 @@ import { ProjectService } from '../../../../src/modules/projects/services/projec
 import { Project } from '../../../../src/modules/projects/schema/project.schema';
 import { getProjectRepository } from '../../../../src/libs/repositories/project';
 import { ChatSession } from '../../../../src/modules/enterprise_search/schema/chat.session.schema';
-import { readFilter } from '../../../../src/modules/enterprise_search/services/conversation/http/default-conversation-guards';
 import { matchesFilter } from '../../enterprise_search/controller/chat-test-harness';
 import { Users } from '../../../../src/modules/user_management/schema/users.schema';
 import { useConversationExtensions } from '../../../../src/modules/enterprise_search/services/conversation/conversation-extensions';
@@ -294,11 +293,15 @@ describe('ProjectService', () => {
         return matched.length > 0 ? [{ _id: projectId, count: matched.length }] : []
       }) as never);
       // The project list's own list scope (`shareRows: 'extendedOnly'`): owned chats and those of projects the caller sees.
-      const visibleConversations = readFilter(
-        { userId: MEMBER_ID, orgId: ORG_ID, teamIds: [] },
-        { kind: 'any' },
-        { accessibleProjectIds: [String(projectId)], includeOwned: true, includeShared: true, includeShareRows: false },
-      ) as never;
+      const visibleConversations: SessionReadScope = {
+        orgId: ORG_ID,
+        userId: MEMBER_ID,
+        target: { kind: 'any' },
+        owned: true,
+        shared: true,
+        shareRows: false,
+        projectIds: [String(projectId)],
+      };
 
       const { projects } = await ProjectService.list(ORG_ID, MEMBER_ID, {
         page: 1,

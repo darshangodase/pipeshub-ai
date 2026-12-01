@@ -37,6 +37,11 @@ export class FakeNotifications implements NotificationRepository {
   }
 
   /** A row whose recipient already has its `dedupeKey`, or whose `_id` the org already has, was delivered before. */
+  /** Every row is valid here: the store's schema check is not what these tests are about. */
+  invalidPaths(): string[] {
+    return [];
+  }
+
   async insertNew(rows: readonly NewNotification[]): Promise<InsertNewResult> {
     const inserted: NotificationRow[] = [];
     let duplicates = 0;

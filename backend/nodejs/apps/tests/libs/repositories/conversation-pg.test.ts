@@ -155,7 +155,7 @@ describe('PostgreSQL conversation row shapes', () => {
     id: P, session_id: O, seq: 1, message_type: 'bot_response' as const, content: 'c', content_format: 'MARKDOWN', status: null, confidence: null,
     citations: [], follow_up_questions: [], feedback: [], metadata: null, model_info: {}, applied_filters: {}, attachments: [], reference_data: [], tools: [],
     reasoning: [], parts: [], label_ver: null, consent: null, change_rev: null, removed_at: null, removed_by: null, author_user_id: null,
-    requested_by: null, in_reply_to: null, run_id: null, answer_match_type: null, error_code: null, unavailable_tools: null, ext: {},
+    requested_by: null, in_reply_to: null, answer_match_type: null, unavailable_tools: null, ext: {},
     created_at: new Date(), updated_at: new Date(), ...over,
   })
 
