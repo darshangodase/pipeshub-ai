@@ -150,7 +150,9 @@ describe('PostgreSQL conversation helpers', () => {
 
     it("writes the default build's rows as members: a person and read unless write is named", async () => {
       // This edition's schema names its own writer; the default is what a build without one writes.
-      sinon.stub(schemaExtensions, 'shareRowsWriter').value(undefined);
+      if ('shareRowsWriter' in schemaExtensions) {
+        sinon.stub(schemaExtensions, 'shareRowsWriter').value(undefined);
+      }
       const { k, sent } = fakeUnit([[], [], []]);
       await writeShareRows(k, 's1', [
         { _id: cid, userId: rid, accessLevel: 'write' },

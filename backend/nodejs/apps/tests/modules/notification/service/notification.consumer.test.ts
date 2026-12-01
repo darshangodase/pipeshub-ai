@@ -461,13 +461,7 @@ describe('notification/service/notification.consumer', () => {
       mockConsumer.isConnected.returns(true);
       sinon
         .stub(RecipientResolver, 'resolveNotificationRecipientUserIds')
-<<<<<<< oss
-        .callsFake(async (_org, ids) => ((ids as string[] | undefined) ?? []).map((id) => new mongoose.Types.ObjectId(id)) as never);
-||||||| ee-base
-        .callsFake(async (_org, ids) => (ids ?? []).map((id) => new mongoose.Types.ObjectId(id)));
-=======
         .callsFake(async (_org, ids) => (ids ?? []).map((id) => String(new mongoose.Types.ObjectId(id))));
->>>>>>> ee-change
       insertManyStub = sinon.stub(NotificationSchema.Notifications, 'insertMany');
       await consumer.consume(sinon.stub().resolves());
       const wrapped = mockConsumer.consume.firstCall.args[0];
@@ -617,13 +611,7 @@ describe('notification/service/notification.consumer', () => {
       mockConsumer.isConnected.returns(true);
       sinon
         .stub(RecipientResolver, 'resolveNotificationRecipientUserIds')
-<<<<<<< oss
-        .callsFake(async (_org, ids) => ((ids as string[] | undefined) ?? []).map((id) => new mongoose.Types.ObjectId(id)) as never);
-||||||| ee-base
-        .callsFake(async (_org, ids) => (ids ?? []).map((id) => new mongoose.Types.ObjectId(id)));
-=======
         .callsFake(async (_org, ids) => (ids ?? []).map((id) => String(new mongoose.Types.ObjectId(id))));
->>>>>>> ee-change
       insertManyStub = sinon
         .stub(NotificationSchema.Notifications, 'insertMany')
         .callsFake(async (docs: unknown) =>

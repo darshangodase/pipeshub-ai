@@ -221,9 +221,8 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
 
     const ALL = ['rec-ok', 'rec-no', 'att-ok', 'att-no'];
     const lost = { redacted: true, reason: 'no_longer_accessible' };
-    // Anyone but its asker is told it is no longer accessible, as on MongoDB in this repository (the open-source build's
-    // reader check now tells them only that it used sources they can't open: an item for the next sync).
-    const notTheirs = lost;
+    // Anyone but its asker is told only that it used sources they can't open, as on MongoDB.
+    const notTheirs = { redacted: true, reason: 'no_access' };
     const unconfirmed = { redacted: true, reason: 'access_check_unavailable' };
     const readConversation = (w: Awaited<ReturnType<typeof world>>, as: string) =>
       run(w.org, as, behind(guards.authorize('read', 'chat'), getConversationById(appConfig) as never), {

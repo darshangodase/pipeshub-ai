@@ -637,7 +637,11 @@ const applyUpdate = (doc: SessionDoc | MessageDoc, update: Doc | Doc[], ctx: Upd
         throw new Error(`The in-memory store does not understand ${modifier} in $push; extend applyUpdate before relying on it`)
       }
     }
-    const next = [...currentArray(path), ...(modifiers ? (modifiers.$each as unknown[]) : [value])]
+    // As Mongoose casts an update: each element pushed onto a subdocument array gets its own `_id`.
+    const subdocs = (doc.schema.path(path) as { $isMongooseDocumentArray?: boolean } | undefined)?.$isMongooseDocumentArray === true
+    const withId = (item: unknown): unknown =>
+      subdocs && isPlainObject(item) && item._id === undefined ? { ...item, _id: new Types.ObjectId() } : item
+    const next = [...currentArray(path), ...(modifiers ? (modifiers.$each as unknown[]) : [value]).map(withId)]
     const slice = modifiers?.$slice
     doc.set(path, typeof slice === 'number' ? (slice < 0 ? next.slice(slice) : next.slice(0, slice)) : next)
   })

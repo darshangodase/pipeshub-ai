@@ -5363,7 +5363,8 @@ describe('Enterprise Search Controller', () => {
       expect(next.called).to.be.false
       expect(res.status.calledWith(200)).to.be.true
       expect(res.json.firstCall.args[0].isShared).to.equal(false)
-      expect(update.firstCall.args[1]).to.deep.include({ isShared: false, sharedWith: [] })
+      // Through the repository: one `$set` of the fields that change.
+      expect((update.firstCall.args[1] as any).$set).to.deep.include({ isShared: false, sharedWith: [] })
     })
 
     it('should keep isShared true when some shares remain', async () => {
@@ -5404,8 +5405,8 @@ describe('Enterprise Search Controller', () => {
       expect(next.called).to.be.false
       expect(res.status.calledWith(200)).to.be.true
       expect(res.json.firstCall.args[0].isShared).to.equal(true)
-      expect(update.firstCall.args[1]).to.not.have.property('isShared')
-      expect((update.firstCall.args[1] as any).sharedWith.map((x: any) => String(x.userId))).to.deep.equal([String(user4)])
+      expect((update.firstCall.args[1] as any).$set).to.not.have.property('isShared')
+      expect((update.firstCall.args[1] as any).$set.sharedWith.map((x: any) => String(x.userId))).to.deep.equal([String(user4)])
     })
   })
 

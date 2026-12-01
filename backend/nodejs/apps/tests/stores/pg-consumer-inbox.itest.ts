@@ -304,6 +304,7 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
                 }
                 return notifications.insertNew(docs);
               },
+              invalidPaths: (doc: never) => notifications.invalidPaths(doc),
             } as never);
           }
           try {

@@ -643,14 +643,8 @@ describe('Enterprise Search Utils', () => {
       const citations = [{ _id: citationId, content: 'cite1' }] as any[]
       const result = buildAIResponseMessage(aiResponse as any, citations)
       expect(result.citations).to.have.length(1)
-<<<<<<< oss
-      expect(result.citations![0]!.citationId).to.equal(citationId)
-||||||| ee-base
-      expect(result.citations![0].citationId).to.equal(citationId)
-=======
       expect(result.citations![0].citationId).to.be.instanceOf(mongoose.Types.ObjectId)
       expect(String(result.citations![0].citationId)).to.equal(String(citationId))
->>>>>>> ee-change
     })
   })
 
@@ -4213,13 +4207,7 @@ describe('chatSessions helpers', () => {
     ownChats(...rows.map((r) => r._id))
     sinon.stub(ChatSessionMessage, 'aggregate').resolves(rows)
     const ids = await findSessionIdsMatchingContent(VALID_OID2, 'hello', { ownerId: VALID_OID, limit: 2 })
-<<<<<<< oss
-    expect(ids).to.deep.equal([rows[0]!._id, rows[1]!._id])
-||||||| ee-base
-    expect(ids).to.deep.equal([rows[0]._id, rows[1]._id])
-=======
     expect(ids).to.deep.equal([String(rows[0]._id), String(rows[1]._id)])
->>>>>>> ee-change
   })
 
   it('findSessionIdsMatchingContent matches only within the caller\'s own chats the filter accepts, newest first', async () => {

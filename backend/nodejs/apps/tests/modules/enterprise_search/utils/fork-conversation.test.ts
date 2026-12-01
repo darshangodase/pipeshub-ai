@@ -22,6 +22,7 @@ import {
   replaceTurnWithBranch,
 } from '../../../../src/modules/enterprise_search/utils/fork-conversation'
 import { fakeReplicaSetSession, InMemoryChatStore, oid } from '../controller/chat-test-harness'
+import { MongoTx } from '../../../../src/libs/repositories/mongo'
 import { labelContentHash, labelStateOf } from '../../../../src/modules/enterprise_search/services/conversation/privacy/label'
 import { configureVisibility, rememberAnswerClosures, resetVisibility, visibleRows, type ReaderRow } from '../../../../src/modules/enterprise_search/services/conversation/privacy/visibility'
 import { memoryClosureStore, type Row } from '../services/conversation/privacy/closure-world'
@@ -420,7 +421,7 @@ describe('copySessionUpToMessage', () => {
         String(owner),
         String(orgId),
         { sessionType: 'chat' },
-        fakeReplicaSetSession() as never,
+        new MongoTx(fakeReplicaSetSession() as never),
       )
       expect.fail('expected the copy to fail')
     } catch (error) {
@@ -575,7 +576,7 @@ describe('copySessionUpToMessage with artifacts', () => {
     const artifacts = await copyArtifactsForFork(
       source,
       String(forkPoint._id),
-      new Types.ObjectId(),
+      new Types.ObjectId().toHexString(),
       copyArtifacts as never,
     )
     return copySessionUpToMessage(
@@ -697,7 +698,7 @@ describe('copySessionUpToMessage with artifacts', () => {
       return { copies: [copied], failed: [] }
     })
 
-    const artifacts = await copyArtifactsForFork(seeded.source, String(seeded.forkPoint._id), new Types.ObjectId(forkId), copyArtifacts as never)
+    const artifacts = await copyArtifactsForFork(seeded.source, String(seeded.forkPoint._id), forkId, copyArtifacts as never)
     const result = await copySessionUpToMessage(
       seeded.source,
       String(seeded.forkPoint._id),
@@ -720,7 +721,7 @@ describe('copySessionUpToMessage with artifacts', () => {
     const copyArtifacts = sinon.stub()
 
     try {
-      await copyArtifactsForFork(seeded.source, String(new Types.ObjectId()), new Types.ObjectId(), copyArtifacts as never)
+      await copyArtifactsForFork(seeded.source, String(new Types.ObjectId()), new Types.ObjectId().toHexString(), copyArtifacts as never)
       expect.fail('expected a 404')
     } catch (error) {
       expect(error).to.be.instanceOf(NotFoundError)
