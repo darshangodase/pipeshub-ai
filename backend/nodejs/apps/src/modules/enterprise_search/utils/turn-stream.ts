@@ -59,7 +59,10 @@ import {
 } from './utils';
 import { stripModelAuthoredMarkers } from './answer-markers';
 import { StreamRelay } from './relay-events';
-import { withoutLabelFields } from '../services/conversation/privacy/label';
+import {
+  withoutLabelFields,
+  withoutSourcesRead,
+} from '../services/conversation/privacy/label';
 import type { MessageDto } from '../../../libs/repositories/conversation';
 
 const logger = Logger.getInstance({ service: 'Turn stream' });
@@ -1196,8 +1199,8 @@ export class TurnStreamPump {
         conversation: Array.isArray(conversation.messages)
           ? {
               ...conversation,
-              messages: (conversation.messages as unknown[]).map(
-                withoutLabelFields,
+              messages: (conversation.messages as unknown[]).map((m) =>
+                withoutSourcesRead(withoutLabelFields(m)),
               ),
             }
           : conversation,

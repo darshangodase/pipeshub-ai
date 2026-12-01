@@ -138,6 +138,7 @@ import {
   answerLabelFrom,
   sealAnswerForStorage,
   withoutLabelFields,
+  withoutSourcesRead,
 } from '../services/conversation/privacy/label';
 import { StreamRelay } from './relay-events';
 import { createUnitOfWork } from '../../../libs/repositories/doc-store';
@@ -3482,6 +3483,15 @@ export const searchDegradedMeta = (
  * which is what this re-emission on top of), legacy `complete` otherwise.
  */
 
+/** The conversation a stream's last frame carries, its answers without the records their runs read. */
+const withoutReadRecords = (conversation: unknown): unknown => {
+  if (conversation === null || typeof conversation !== 'object')
+    return conversation;
+  const messages = (conversation as { messages?: unknown }).messages;
+  if (!Array.isArray(messages)) return conversation;
+  return { ...conversation, messages: messages.map(withoutSourcesRead) };
+};
+
 export const sendSSECompleteEvent = (
   res: Response,
   conversation: any,
@@ -3492,7 +3502,7 @@ export const sendSSECompleteEvent = (
   extraMeta: Record<string, unknown> = {},
 ): void => {
   const responsePayload = {
-    conversation,
+    conversation: withoutReadRecords(conversation),
     recordsUsed,
     meta: {
       requestId,
