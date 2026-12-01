@@ -57,12 +57,8 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
   'exists',
   'existsLiveEmail',
   'find',
-<<<<<<< oss
   'findAccessByHash',
-||||||| ee-base
-=======
   'findAccessFields',
->>>>>>> ee-change
   'findActiveByEmail',
   'findAgentRegistrationByAttemptHash',
   'findAgentRegistrationByClaimHash',
@@ -145,17 +141,13 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
   'listArtifactSets',
   'listAttachmentsAndCitedRecords',
   'listBranches',
-<<<<<<< oss
   'listDeletedSessions',
   'listErasureRequests',
   'listForOrg',
   'listIdleSessions',
   'listOwnedForHandover',
   'listSessionIdsAfter',
-||||||| ee-base
-=======
   'listCitationIdsOf',
->>>>>>> ee-change
   'listForksOf',
   'listIdsWithMember',
   'listLiveMarkerContents',
@@ -210,13 +202,9 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
   'listSet',
   'listSignInEligible',
   'listSummariesByIds',
-<<<<<<< oss
   'listTitles',
   'listUserSessionsAfter',
-||||||| ee-base
-=======
   'listTitlesIn',
->>>>>>> ee-change
   'listVisible',
   'listVisibleSummaries',
   'listWithGroups',

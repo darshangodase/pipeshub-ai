@@ -15,7 +15,6 @@ import {
   ownerHistoryTurns,
 } from '../../agent-harness/domain/session-audience';
 import type { AppConfig } from '../../tokens_manager/config/config';
-<<<<<<< oss
 import {
   messageActor,
   redactConversationFor,
@@ -24,13 +23,6 @@ import {
   type Readable,
   type ViewerMessage,
 } from './viewer-redaction';
-import { asQueryFilter } from '../../../libs/utils/mongo-filter';
-||||||| ee-base
-import { redactConversationFor, viewerOf } from './viewer-redaction';
-import { asQueryFilter } from '../../../libs/utils/mongo-filter';
-=======
-import { redactConversationFor, viewerOf } from './viewer-redaction';
->>>>>>> ee-change
 import {
   idOf as idOfValue,
   isWithheld,
@@ -54,7 +46,6 @@ import {
   IMessagePart,
 } from '../types/conversation.interfaces';
 import {
-<<<<<<< oss
   storedQuestion,
   type RunCommand,
 } from '../../agent-harness/domain/commands';
@@ -63,8 +54,6 @@ import {
   type CutShortReason,
 } from '../../agent-harness/contracts/generated/core/enums';
 import {
-||||||| ee-base
-=======
   getConversationRepository,
   type CitationDto,
   type ConversationRepository,
@@ -76,7 +65,6 @@ import {
   type SessionRef,
   type SessionSearch,
   type SessionSelection,
->>>>>>> ee-change
   type NewSessionError,
   type RowWhere,
   type RunStateChange,
@@ -84,7 +72,12 @@ import {
   type ChatSessionDto,
 } from '../../../libs/repositories/conversation';
 import type { Tx } from '../../../libs/repositories/uow';
-import { idOf, isNativeId, isValidId } from '../../../libs/repositories/ids';
+import {
+  idOf,
+  isNativeId,
+  isValidId,
+  newObjectId,
+} from '../../../libs/repositories/ids';
 import { toDriverId } from '../../../libs/repositories/mongo';
 import { IAIResponse } from '../types/conversation.interfaces';
 import { AuthenticatedUserRequest } from '../../../libs/middlewares/types';
@@ -148,8 +141,6 @@ import {
 } from '../services/conversation/privacy/label';
 import { StreamRelay } from './relay-events';
 import { createUnitOfWork } from '../../../libs/repositories/doc-store';
-import { sessionOf } from '../../../libs/repositories/mongo';
-import type { Tx } from '../../../libs/repositories/uow';
 import { isReplicaSet } from '../../../libs/utils/replica-set';
 import { markErasureRequested } from '../../../libs/repositories/agent-harness/session-fields';
 import { parseSourcesRead } from '../../agent-harness/domain/sources-read';
@@ -688,105 +679,11 @@ export const getMessages = (
     limit?: number;
     populateCitations?: boolean;
     sort?: 1 | -1;
-<<<<<<< oss
     /** A durable answer's label (P2.5a) is never read unless asked for by name: it names sources a reader may not see. */
     withLabels?: boolean;
-    /** More conditions on the rows (`ConversationDetailExtension.rowFilter`). */
-    filter?: Record<string, unknown>;
-||||||| ee-base
-    /** More conditions on the rows (`ConversationDetailExtension.rowFilter`). */
-    filter?: Record<string, unknown>;
-=======
     /** An edition's conditions on the rows (`ConversationDetailExtension.rowFilter`); only its compilers read them. */
     filter?: unknown;
->>>>>>> ee-change
   },
-<<<<<<< oss
-  // A driver session, or the unit-of-work handle the harness's stores pass.
-  transaction?: ClientSession | Tx | null,
-): Promise<any[]> => {
-  const {
-    orgId,
-    skip = 0,
-    limit,
-    populateCitations = false,
-    sort = 1,
-    withLabels = false,
-    filter = {},
-  } = options;
-  const mongoSession =
-    transaction && 'store' in transaction
-      ? sessionOf(transaction)
-      : transaction;
-  if (limit !== undefined && limit <= 0) {
-    return [];
-  }
-  let query = ChatSessionMessage.find({
-    ...filter,
-    sessionId,
-    orgId,
-    ...NOT_REMOVED,
-  }).sort({ seq: sort });
-  if (skip) {
-    query = query.skip(skip);
-  }
-  if (limit !== undefined) {
-    query = query.limit(limit);
-  }
-  if (populateCitations) {
-    query = query.populate({
-      path: 'citations.citationId',
-      model: 'citation',
-      select: '-__v',
-    });
-  }
-  if (withLabels) {
-    query = query.select('+label') as typeof query;
-  }
-  if (mongoSession) {
-    query = query.session(mongoSession);
-  }
-  return query.lean().exec();
-};
-||||||| ee-base
-  mongoSession?: ClientSession | null,
-): Promise<any[]> => {
-  const {
-    orgId,
-    skip = 0,
-    limit,
-    populateCitations = false,
-    sort = 1,
-    filter = {},
-  } = options;
-  if (limit !== undefined && limit <= 0) {
-    return [];
-  }
-  let query = ChatSessionMessage.find({
-    ...filter,
-    sessionId,
-    orgId,
-    ...NOT_REMOVED,
-  }).sort({ seq: sort });
-  if (skip) {
-    query = query.skip(skip);
-  }
-  if (limit !== undefined) {
-    query = query.limit(limit);
-  }
-  if (populateCitations) {
-    query = query.populate({
-      path: 'citations.citationId',
-      model: 'citation',
-      select: '-__v',
-    });
-  }
-  if (mongoSession) {
-    query = query.session(mongoSession);
-  }
-  return query.lean().exec();
-};
-=======
   tx?: Tx,
 ): Promise<any[]> =>
   conversations().listLiveRows(
@@ -798,10 +695,10 @@ export const getMessages = (
       withCitations: options.populateCitations,
       sort: options.sort,
       edition: options.filter,
+      withLabels: options.withLabels,
     },
     tx,
   );
->>>>>>> ee-change
 
 /**
  * Reconstruct the legacy `{...session, messages: [...]}` response shape
@@ -1045,44 +942,12 @@ export const streamFrameOf = (req: { query?: unknown }): StreamFrame =>
 
 /** Every row of the conversation, oldest first: what a frame that is not `'turn'` carries. */
 const framedMessages = async (
-<<<<<<< oss
-  sessionId: mongoose.Types.ObjectId | string,
-  orgId: mongoose.Types.ObjectId | string,
-||||||| ee-base
-  sessionId: mongoose.Types.ObjectId | string,
-  orgId: mongoose.Types.ObjectId | string,
-  frame: StreamFrame | undefined,
-=======
   sessionId: IdLike,
   orgId: IdLike,
-  frame: StreamFrame | undefined,
->>>>>>> ee-change
   populateCitations: boolean,
   tx?: Tx,
 ): ReturnType<typeof getMessages> =>
-<<<<<<< oss
-  getMessages(sessionId, { orgId, populateCitations }, mongoSession);
-||||||| ee-base
-  frame === 'newest'
-    ? (
-        await getMessages(
-          sessionId,
-          { orgId, populateCitations, sort: -1, limit: FULL_FRAME_MAX_ROWS },
-          mongoSession,
-        )
-      ).reverse()
-    : getMessages(sessionId, { orgId, populateCitations }, mongoSession);
-=======
-  frame === 'newest'
-    ? (
-        await getMessages(
-          sessionId,
-          { orgId, populateCitations, sort: -1, limit: FULL_FRAME_MAX_ROWS },
-          tx,
-        )
-      ).reverse()
-    : getMessages(sessionId, { orgId, populateCitations }, tx);
->>>>>>> ee-change
+  getMessages(sessionId, { orgId, populateCitations }, tx);
 
 /**
  * Attach populated citation documents across ALL messages of a session.
@@ -1308,14 +1173,8 @@ const cutShortBy = (
 
 export const buildAIResponseMessage = (
   aiResponse: AIServiceResponse<IAIResponse>,
-<<<<<<< oss
   // Saved citation documents, or the repository's (the harness's writers): each answer row names them by id as given.
-  citations: ReadonlyArray<Pick<ICitation, '_id'> | { _id: string }> = [],
-||||||| ee-base
-  citations: ICitation[] = [],
-=======
-  citations: StoredCitation[] = [],
->>>>>>> ee-change
+  citations: ReadonlyArray<Pick<StoredCitation, '_id'> | { _id: string }> = [],
   modelInfo?: IAIModel,
 ): IMessage => {
   const data = aiResponse?.data;
@@ -1346,13 +1205,7 @@ export const buildAIResponseMessage = (
     content: data.answer ?? '',
     contentFormat: 'MARKDOWN',
     citations: citations.map((citation) => ({
-<<<<<<< oss
-      citationId: citation._id as ICitation['_id'],
-||||||| ee-base
-      citationId: citation._id,
-=======
       citationId: toDriverId(citation._id),
->>>>>>> ee-change
     })),
     confidence: data.confidence,
     ...(data.answerMatchType === 'Capability Card'
@@ -2726,16 +2579,9 @@ export interface SessionPatch {
   error?: ConversationError;
 }
 
-<<<<<<< oss
 /** How many `conversationErrors` a session keeps, newest last. */
 export const MAX_CONVERSATION_ERRORS = 50;
 
-||||||| ee-base
-/** How many `conversationErrors` a session keeps, newest last. */
-const MAX_CONVERSATION_ERRORS = 50;
-
-=======
->>>>>>> ee-change
 /**
  * The terminal write of a turn: only the fields the turn changed, conditional on the session still
  * being live and, with a lease, on this run still holding it. A stale in-memory document never
@@ -2996,6 +2842,8 @@ export const addErrorToConversation = (
     });
   }
   conversation.conversationErrors.push({
+    // Its own id, as a subdocument has one: the session write and a response built from this copy name it alike.
+    _id: toDriverId(newObjectId()),
     message: errorMessage,
     errorType: aguiCode,
     timestamp: new Date(),
@@ -3460,6 +3308,35 @@ export const buildAgentConversationSortOptions = (req: any) => {
 };
 
 /**
+ * An agent chat's soft delete with an erasure to enqueue: one conditional write in a unit of work, the erasure marked
+ * with it (so a lost enqueue is still found, E7B), and `onDeleted` in the same unit. A retried transaction writes again.
+ */
+async function deleteAgentChatWithErasure(
+  ref: SessionRef,
+  userId: string,
+  onDeleted: (tx: Tx) => Promise<void>,
+  beforeDelete?: () => Promise<void>,
+): Promise<ChatSessionDto | null> {
+  if (!isValidId(ref.id)) return null;
+  if (!(await conversations().findSession(ref))) return null;
+  await beforeDelete?.();
+  return createUnitOfWork(isReplicaSet()).run(async (tx) => {
+    const saved = await conversations().updateSession(
+      ref,
+      {
+        set: { isDeleted: true, deletedBy: userId, lastActivityAt: Date.now() },
+      },
+      { tx },
+    );
+    if (saved) {
+      await markErasureRequested(saved._id, String(ref.orgId), Date.now(), tx);
+      await onDeleted(tx);
+    }
+    return saved;
+  });
+}
+
+/**
  * Delete agent conversation (soft delete)
  */
 export const deleteAgentConversation = async (
@@ -3476,86 +3353,29 @@ export const deleteAgentConversation = async (
     return null;
   }
   try {
-<<<<<<< oss
-    const live = {
-      ...ONLY_AGENT,
-      _id: conversationId,
-      agentKey,
+    const ref = {
+      id: String(conversationId),
       orgId,
-      isDeleted: false,
-    };
-    const conversation = await ChatSession.findOne(live);
-
-    if (!conversation) {
-||||||| ee-base
-    const conversation = await ChatSession.findOne({
-      ...ONLY_AGENT,
-      _id: conversationId,
       agentKey,
-      orgId,
-      isDeleted: false,
-    });
-
-    if (!conversation) {
-=======
-    const updatedConversation = await conversations().softDeleteAgentChat(
-      { id: String(conversationId), agentKey, orgId },
-      userId,
-      beforeDelete,
-    );
-    if (!updatedConversation) {
->>>>>>> ee-change
-      return null;
-    }
-
-<<<<<<< oss
-    await beforeDelete?.();
-
-    if (onDeleted === undefined) {
-      conversation.isDeleted = true;
-      conversation.deletedBy = userId as any;
-      conversation.lastActivityAt = Date.now();
-    }
-    // With an erasure to enqueue, one conditional write in the unit of work: a retried transaction writes again.
-    const remove = async (tx: Tx): Promise<IChatSessionDocument | null> => {
-      const saved = await ChatSession.findOneAndUpdate(
-        live,
-        {
-          $set: {
-            isDeleted: true,
-            deletedBy: userId,
-            lastActivityAt: Date.now(),
-          },
-        },
-        { returnDocument: 'after', session: sessionOf(tx) ?? null },
-      );
-      if (saved && onDeleted !== undefined) {
-        // Written with the delete, so a lost enqueue is still found (E7B).
-        await markErasureRequested(String(saved._id), orgId, Date.now(), tx);
-        await onDeleted(tx);
-      }
-      return saved;
+      kind: { kind: 'agent' } as const,
     };
-
     const updatedConversation =
-      onDeleted !== undefined
-        ? await createUnitOfWork(isReplicaSet()).run(remove)
-        : await conversation.save();
+      onDeleted === undefined
+        ? await conversations().softDeleteAgentChat(
+            { id: String(conversationId), agentKey, orgId },
+            userId,
+            beforeDelete,
+          )
+        : await deleteAgentChatWithErasure(
+            ref,
+            userId,
+            onDeleted,
+            beforeDelete,
+          );
     if (!updatedConversation) {
       return null;
     }
 
-||||||| ee-base
-    await beforeDelete?.();
-
-    conversation.isDeleted = true;
-    conversation.deletedBy = userId as any;
-    conversation.lastActivityAt = Date.now();
-
-    const updatedConversation = await conversation.save();
-
-=======
->>>>>>> ee-change
     logger.debug('Agent conversation deleted', {
       conversationId,
       agentKey,
@@ -4180,12 +4000,7 @@ export const reloadForErrorFrame = async (
       ? turnRow
         ? [turnRow]
         : []
-      : await framedMessages(
-          conversation._id,
-          conversation.orgId,
-          false,
-          tx,
-        );
+      : await framedMessages(conversation._id, conversation.orgId, false, tx);
   return {
     ...(attachMessages(
       conversation,

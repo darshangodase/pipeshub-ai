@@ -70,22 +70,32 @@ export const shapeAttachment = (a: unknown): Obj =>
     'removed',
   ]);
 
+/** The plain fields of the `harness` column (beside `errorStop` and `command`, which keep their own shapes). */
+const HARNESS_PLAIN_FIELDS = [
+  'foreignTurn',
+  'copied',
+  'runId',
+  'errorCode',
+  'errorServers',
+  'truncatedBy',
+  'budgetScope',
+  'runOutcome',
+  'notFound',
+  'limits',
+  'earlierResults',
+  'sourcesRead',
+];
+
+/** Every message field the `harness` column holds. */
+export const HARNESS_MESSAGE_FIELDS: ReadonlySet<string> = new Set([
+  ...HARNESS_PLAIN_FIELDS,
+  'errorStop',
+  'command',
+]);
+
 /** The agent harness's fields of a message besides its sender and label (WP109-FU-2), as the document schema kept them. */
 export function shapeHarnessFields(m: unknown): Obj | null {
-  const out = pick(m, [
-    'foreignTurn',
-    'copied',
-    'runId',
-    'errorCode',
-    'errorServers',
-    'truncatedBy',
-    'budgetScope',
-    'runOutcome',
-    'notFound',
-    'limits',
-    'earlierResults',
-    'sourcesRead',
-  ]);
+  const out = pick(m, HARNESS_PLAIN_FIELDS);
   const v = isObj(m) ? m : {};
   if (isObj(v.errorStop))
     out.errorStop = pick(v.errorStop, ['scope', 'reason']);

@@ -96,9 +96,7 @@ export interface MessageSqlRow {
   author_user_id: string | null;
   requested_by: string | null;
   in_reply_to: string | null;
-  run_id: string | null;
   answer_match_type: string | null;
-  error_code: string | null;
   unavailable_tools: unknown[] | null;
   /** The fields a build's own schema adds (`extension-fields.ts`). */
   ext: Record<string, unknown>;
@@ -361,9 +359,7 @@ export function messageDto(
   put(o, 'authorUserId', r.author_user_id);
   put(o, 'requestedBy', r.requested_by);
   put(o, 'inReplyTo', r.in_reply_to);
-  put(o, 'runId', r.run_id);
   put(o, 'answerMatchType', r.answer_match_type);
-  put(o, 'errorCode', r.error_code);
   put(o, 'unavailableTools', r.unavailable_tools);
   const named = shape.allHidden
     ? Object.keys(extensionFields().message)

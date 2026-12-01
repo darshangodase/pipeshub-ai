@@ -15,7 +15,7 @@ export const SHARED_WITH = `conversation.share_rows(s.org_id, s.id) AS shared_wi
 export const MESSAGE_COLS = `m.id, m.session_id, m.seq, m.message_type, m.content, m.content_format, m.status, m.confidence,
   m.citations, m.follow_up_questions, m.feedback, m.metadata, m.model_info, m.applied_filters, m.attachments, m.reference_data,
   m.tools, m.reasoning, m.parts, m.label_ver, m.consent, m.change_rev, m.removed_at, m.removed_by, m.author_user_id,
-  m.requested_by, m.in_reply_to, m.run_id, m.answer_match_type, m.error_code, m.unavailable_tools, m.ext, m.created_at, m.updated_at`;
+  m.requested_by, m.in_reply_to, m.answer_match_type, m.unavailable_tools, m.ext, m.created_at, m.updated_at, m.sender_id, m.harness`;
 
 export const CITATION_COLS = `c.id, c.content, c.chunk_index, c.citation_type, c.metadata, c.version, c.created_at, c.updated_at`;
 

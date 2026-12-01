@@ -16,7 +16,6 @@ import type { Tx } from '../../../../../libs/repositories/uow';
 import { getUserRepository } from '../../../../../libs/repositories/user';
 import { CallerIdentity } from '../../../../../libs/types/caller-identity';
 import { AppConfig } from '../../../../tokens_manager/config/config';
-<<<<<<< oss
 import type {
   ParticipantsChanged,
   SessionParticipantRecorder,
@@ -25,24 +24,8 @@ import {
   inDurableTransaction,
   type StoreSession,
 } from '../../../../../libs/repositories/agent-harness/durable-transaction';
-import { mongoSession } from '../../../../../libs/repositories/agent-harness/durable-transaction/mongo';
 import { sessionParticipantsOf } from '../../../../../libs/repositories/agent-harness/session-roles/mongo';
-import { EXCLUDE_AGENT, ONLY_AGENT } from '../../../constants/constants';
-import { ChatSession } from '../../../schema/chat.session.schema';
-import {
-  IChatSessionDocument,
-  IConversation,
-} from '../../../types/conversation.interfaces';
-||||||| ee-base
-import { EXCLUDE_AGENT, ONLY_AGENT } from '../../../constants/constants';
-import { ChatSession } from '../../../schema/chat.session.schema';
-import {
-  IChatSessionDocument,
-  IConversation,
-} from '../../../types/conversation.interfaces';
-=======
 import { IConversation } from '../../../types/conversation.interfaces';
->>>>>>> ee-change
 import {
   persistableSharedWith,
   sharedWithUserId,
@@ -90,7 +73,7 @@ export interface IConversationSharing {
 /** A share write and who may read the conversation before and after it (SS1). */
 interface ParticipantChange {
   result: ConversationShareResult;
-  updated: IChatSessionDocument;
+  updated: ChatSessionDto;
 }
 
 const toResult = (
@@ -174,104 +157,28 @@ export class ConversationSharing implements IConversationSharing {
     // A write share is stored as write (OWD-19); the guards decide what each level may do.
     const level: AccessLevel = accessLevel ?? 'read';
     const validUsers = userIds.map((id) => ({
-<<<<<<< oss
-      userId: new mongoose.Types.ObjectId(id),
-      accessLevel: level,
-||||||| ee-base
-      userId: new mongoose.Types.ObjectId(id),
-      accessLevel: 'read' as const,
-=======
       userId: toDriverId(id),
-      accessLevel: 'read' as const,
->>>>>>> ee-change
+      accessLevel: level,
     }));
     let newlySharedIds: string[] = [];
     let title: string | undefined;
-<<<<<<< oss
     const result = await this.withParticipantRecord(
       participants,
       grant,
       identity,
-      async (session, before) => {
-        const conversation = await ChatSession.findOne({
-          _id: grant.session._id,
-          orgId: identity.orgId,
-          isDeleted: false,
-          ...kindScope(grant),
-        });
+      async (tx, before) => {
+        const conversation = await getConversationRepository().findSession(
+          sharedRef(grant, identity),
+          { tx },
+        );
         if (!conversation) {
           throw new NotFoundError('Conversation not found or unauthorized');
-||||||| ee-base
-    const result = await this.inTransaction(async (session) => {
-      const conversation = await ChatSession.findOne({
-        _id: grant.session._id,
-        orgId: identity.orgId,
-        isDeleted: false,
-        ...kindScope(grant),
-      });
-      if (!conversation) {
-        throw new NotFoundError('Conversation not found or unauthorized');
-      }
-      title = conversation.title;
-      const existingSharedWith = persistableSharedWith(conversation.sharedWith);
-      // Only users who did not already have access are told; re-sharing is not news.
-      const alreadyShared = new Set(
-        userSharedWithRows(existingSharedWith).map((share) =>
-          (sharedWithUserId(share) ?? '').toLowerCase(),
-        ),
-      );
-      newlySharedIds = userIds.filter((id) => !alreadyShared.has(id));
-      const existingUserMap = new Map(
-        userSharedWithRows(existingSharedWith).map(
-          (share) => [sharedWithUserId(share) ?? '', share] as const,
-        ),
-      );
-      const mergedSharedWith = [...existingSharedWith];
-      for (const newUser of validUsers) {
-        const existingUser = existingUserMap.get(newUser.userId.toString());
-        if (existingUser) {
-          existingUser.accessLevel = newUser.accessLevel;
-        } else {
-          mergedSharedWith.push(newUser);
-=======
-    const result = await this.inTransaction(async (tx) => {
-      const conversation = await getConversationRepository().findSession(
-        sharedRef(grant, identity),
-      );
-      if (!conversation) {
-        throw new NotFoundError('Conversation not found or unauthorized');
-      }
-      title = conversation.title;
-      const existingSharedWith = persistableSharedWith(
-        conversation.sharedWith as unknown as IConversation['sharedWith'],
-      );
-      // Only users who did not already have access are told; re-sharing is not news.
-      const alreadyShared = new Set(
-        userSharedWithRows(existingSharedWith).map((share) =>
-          (sharedWithUserId(share) ?? '').toLowerCase(),
-        ),
-      );
-      newlySharedIds = userIds.filter((id) => !alreadyShared.has(id));
-      const existingUserMap = new Map(
-        userSharedWithRows(existingSharedWith).map(
-          (share) => [sharedWithUserId(share) ?? '', share] as const,
-        ),
-      );
-      const mergedSharedWith = [...existingSharedWith];
-      for (const newUser of validUsers) {
-        const existingUser = existingUserMap.get(newUser.userId.toString());
-        if (existingUser) {
-          existingUser.accessLevel = newUser.accessLevel;
-        } else {
-          mergedSharedWith.push(newUser);
->>>>>>> ee-change
         }
-<<<<<<< oss
         // Read before the merge below, which edits the shares in place.
         before(conversation);
         title = conversation.title;
         const existingSharedWith = persistableSharedWith(
-          conversation.sharedWith,
+          conversation.sharedWith as unknown as IConversation['sharedWith'],
         );
         // Only users who did not already have access are told; re-sharing is not news.
         const alreadyShared = new Set(
@@ -298,26 +205,9 @@ export class ConversationSharing implements IConversationSharing {
           isShared: true,
           sharedWith: mergedSharedWith,
         };
-        return this.write(grant, updateObject, session, level);
+        return this.write(grant, updateObject, tx, level);
       },
     );
-||||||| ee-base
-      }
-      const updateObject: Partial<IConversation> = {
-        isShared: true,
-        sharedWith: mergedSharedWith,
-      };
-      return this.write(grant, updateObject, session);
-    });
-=======
-      }
-      const updateObject: Partial<IConversation> = {
-        isShared: true,
-        sharedWith: mergedSharedWith,
-      };
-      return this.write(grant, updateObject, tx);
-    });
->>>>>>> ee-change
     await conversationExtensions().content.shared(
       this.shareChange(grant, identity, userIds),
     );
@@ -344,13 +234,9 @@ export class ConversationSharing implements IConversationSharing {
       }
     });
     const userIds = normalizedIds(requestedIds);
-<<<<<<< oss
-    const findConversation = (): Promise<IChatSessionDocument | null> =>
-      ChatSession.findOne({
-        _id: grant.session._id,
-        orgId: identity.orgId,
-        isDeleted: false,
-        ...kindScope(grant),
+    const findConversation = (tx?: Tx): Promise<ChatSessionDto | null> =>
+      getConversationRepository().findSession(sharedRef(grant, identity), {
+        tx,
       });
     // Revoke before the list changes: a refused revoke leaves the people listed, so the owner can retry. A chat
     // that is gone asks the query service nothing.
@@ -363,14 +249,14 @@ export class ConversationSharing implements IConversationSharing {
       participants,
       grant,
       identity,
-      async (session, before) => {
-        const conversation = await findConversation();
+      async (tx, before) => {
+        const conversation = await findConversation(tx);
         if (!conversation) {
           throw new NotFoundError('Conversation not found or unauthorized');
         }
         before(conversation);
         const updatedSharedWith = persistableSharedWith(
-          conversation.sharedWith,
+          conversation.sharedWith as unknown as IConversation['sharedWith'],
         ).filter((share) => {
           const id = sharedWithUserId(share);
           return id === undefined || !userIds.includes(id.toLowerCase());
@@ -382,62 +268,8 @@ export class ConversationSharing implements IConversationSharing {
           updateObject.isShared = false;
           updateObject.shareLink = undefined;
         }
-        return this.write(grant, updateObject, session, 'read');
+        return this.write(grant, updateObject, tx, 'read');
       },
-||||||| ee-base
-    const result = await this.inTransaction(async (session) => {
-      const conversation = await ChatSession.findOne({
-        _id: grant.session._id,
-        orgId: identity.orgId,
-        isDeleted: false,
-        ...kindScope(grant),
-      });
-      if (!conversation) {
-        throw new NotFoundError('Conversation not found or unauthorized');
-      }
-      const updatedSharedWith = persistableSharedWith(
-        conversation.sharedWith,
-      ).filter((share) => {
-        const id = sharedWithUserId(share);
-        return id === undefined || !userIds.includes(id.toLowerCase());
-      });
-      const updateObject: Partial<IConversation> = {
-        sharedWith: updatedSharedWith,
-      };
-      if (updatedSharedWith.length === 0) {
-        updateObject.isShared = false;
-        updateObject.shareLink = undefined;
-      }
-      return this.write(grant, updateObject, session);
-    });
-    await conversationExtensions().content.unshared(
-      this.shareChange(grant, identity, userIds),
-=======
-    const result = await this.inTransaction(async (tx) => {
-      const conversation = await getConversationRepository().findSession(
-        sharedRef(grant, identity),
-      );
-      if (!conversation) {
-        throw new NotFoundError('Conversation not found or unauthorized');
-      }
-      const updatedSharedWith = persistableSharedWith(
-        conversation.sharedWith as unknown as IConversation['sharedWith'],
-      ).filter((share) => {
-        const id = sharedWithUserId(share);
-        return id === undefined || !userIds.includes(id.toLowerCase());
-      });
-      const updateObject: Partial<IConversation> = {
-        sharedWith: updatedSharedWith,
-      };
-      if (updatedSharedWith.length === 0) {
-        updateObject.isShared = false;
-        updateObject.shareLink = undefined;
-      }
-      return this.write(grant, updateObject, tx);
-    });
-    await conversationExtensions().content.unshared(
-      this.shareChange(grant, identity, userIds),
->>>>>>> ee-change
     );
     // Again after the commit: a view that read the old list may have granted in between.
     await conversationExtensions().content.unshared(change);
@@ -462,24 +294,9 @@ export class ConversationSharing implements IConversationSharing {
   private async write(
     grant: ConversationAccessGrant,
     updateObject: Partial<IConversation>,
-<<<<<<< oss
-    session: ClientSession | undefined,
+    tx: Tx | undefined,
     appliedAccessLevel: AccessLevel,
   ): Promise<ParticipantChange> {
-    const updated = await ChatSession.findOneAndUpdate(
-      { _id: grant.session._id.toString(), ...kindScope(grant) },
-      { ...updateObject, ...conversationExtensions().acl.versionBump() },
-      { returnDocument: 'after', session, runValidators: true },
-||||||| ee-base
-    session: ClientSession | undefined,
-  ): Promise<ConversationShareResult> {
-    const updated = await ChatSession.findOneAndUpdate(
-      { _id: grant.session._id.toString(), ...kindScope(grant) },
-      { ...updateObject, ...conversationExtensions().acl.versionBump() },
-      { returnDocument: 'after', session, runValidators: true },
-=======
-    tx: Tx | undefined,
-  ): Promise<ConversationShareResult> {
     const updated = await getConversationRepository().updateSession(
       { id: grant.session._id.toString(), ...kindScope(grant), live: false },
       mergePatches(
@@ -487,7 +304,6 @@ export class ConversationSharing implements IConversationSharing {
         conversationExtensions().acl.versionBump(),
       ),
       { tx, runValidators: true },
->>>>>>> ee-change
     );
     if (!updated) {
       throw new InternalServerError(
@@ -500,7 +316,7 @@ export class ConversationSharing implements IConversationSharing {
   /**
    * Runs a share change with the harness's record of who may read the conversation (SS1): the
    * change and its record commit in one durable transaction of the document store, or neither
-   * does. Without a recorder (the harness off) the change runs in its own transaction as before.
+   * does. Without a recorder (the harness off) the change runs in its own unit of work as before.
    * `before` takes the conversation as it was read, ahead of any edit.
    */
   private async withParticipantRecord(
@@ -508,22 +324,18 @@ export class ConversationSharing implements IConversationSharing {
     grant: ConversationAccessGrant,
     identity: CallerIdentity,
     change: (
-      session: ClientSession | undefined,
-      before: (conversation: IChatSessionDocument) => void,
+      tx: Tx | undefined,
+      before: (conversation: ChatSessionDto) => void,
     ) => Promise<ParticipantChange>,
   ): Promise<ConversationShareResult> {
     if (recorder === undefined) {
-      return (await this.inTransaction((session) => change(session, () => {})))
-        .result;
+      return (await this.inTransaction((tx) => change(tx, () => {}))).result;
     }
     return inDurableTransaction(async (tx) => {
       let before: ParticipantsChanged['before'] | undefined;
-      const { result, updated } = await change(
-        mongoSession(tx),
-        (conversation) => {
-          before = sessionParticipantsOf(conversation);
-        },
-      );
+      const { result, updated } = await change(tx, (conversation) => {
+        before = sessionParticipantsOf(conversation);
+      });
       await recorder.participantsChanged(
         {
           orgId: identity.orgId,

@@ -125,15 +125,11 @@ export interface NewSession {
   projectVisibleAt?: Date;
   compareOf?: string;
   compareFromMessageId?: string;
-<<<<<<< oss
   /** The agent harness's executor pin and import ledger, for a session it creates (a durable chat, a fork). */
   harnessVersion?: HarnessVersionDto;
   harnessLedger?: HarnessLedgerDto;
-||||||| ee-base
-=======
   /** Fields an edition's schema adds, stored as that schema says; only an edition names them. */
   edition?: Record<string, unknown>;
->>>>>>> ee-change
 }
 
 export interface MessageCitationDto {
@@ -181,10 +177,7 @@ export interface MessageDto {
   requestedBy?: string;
   /** The question an answer answers. */
   inReplyTo?: string;
-  /** The run that wrote the row. */
-  runId?: string;
   answerMatchType?: 'Capability Card';
-  errorCode?: string;
   unavailableTools?: unknown[];
   createdAt?: Date;
   updatedAt?: Date;
@@ -516,7 +509,6 @@ export interface AttachmentsAndCitedRecords {
   }>;
 }
 
-<<<<<<< oss
 export type HarnessVersionDto = 'legacy' | 'durable-v1';
 
 /** The durable harness's import ledger: the messages it accounted for, up to `seq` (agent-harness session-import). */
@@ -584,8 +576,6 @@ export class SessionExistsError extends Error {
   }
 }
 
-||||||| ee-base
-=======
 /** What a turn's terminal write changes on its session; only the fields present are written. */
 export interface TurnSessionPatch {
   /** An edited first question moves the title with it. */
@@ -678,7 +668,6 @@ export interface SessionAccessRow {
   agentKey?: string;
 }
 
->>>>>>> ee-change
 export interface ConversationRepository {
   /** False when the store is not connected (unit tests); callers skip optional reads then. */
   isConnected(): boolean;
@@ -761,7 +750,7 @@ export interface ConversationRepository {
   updateSession(
     ref: SessionRef,
     patch: SessionPatch,
-    opts?: { tx?: Tx; runValidators?: boolean },
+    opts?: { tx?: Tx; runValidators?: boolean; timestamps?: boolean },
   ): Promise<ChatSessionDto | null>;
   /** A turn's terminal write on its live session, under an edition's condition when given; false when nothing matched. */
   patchTurnSession(
@@ -1040,16 +1029,11 @@ export interface ConversationRepository {
     tx?: Tx,
   ): Promise<{ session: ChatSessionDto; citationIds: string[] } | null>;
   /** Soft delete of an agent chat by a member with write access. */
-<<<<<<< oss
   softDeleteAgent(
     id: string,
     userId: string,
     tx?: Tx,
   ): Promise<ChatSessionDto | null>;
-||||||| ee-base
-  softDeleteAgent(id: string, userId: string): Promise<ChatSessionDto | null>;
-=======
-  softDeleteAgent(id: string, userId: string): Promise<ChatSessionDto | null>;
   /**
    * Soft delete of one live agent chat of the org that a guard granted: `beforeDelete` runs once it is found and
    * before the write (a throw keeps the chat). Null when there is none, a malformed id included.
@@ -1059,7 +1043,6 @@ export interface ConversationRepository {
     userId: string,
     beforeDelete?: () => Promise<void>,
   ): Promise<ChatSessionDto | null>;
->>>>>>> ee-change
   setProjectLink(
     scope: SessionScope,
     id: string,
@@ -1154,7 +1137,10 @@ export interface ConversationRepository {
   ): Promise<Record<string, unknown> | null>;
   /** How many live rows of the session are in a range. */
   countLiveRowsIn(sessionId: string, where: RowRange, tx?: Tx): Promise<number>;
-  /** The text of the live rows of a range that carry an artifact marker (`::artifact[`), for a fork's artifact copy. */
+  /**
+   * The text of the live rows of a range that carry an artifact marker (`::artifact[`), for a fork's artifact copy: the
+   * owner's own turns only (no `senderId`), as a collaborator's artifacts are never copied (SS2).
+   */
   listLiveMarkerContents(sessionId: string, where: RowRange): Promise<string[]>;
   /** One batch of live rows of a range to copy, `seq`-ordered, with their labels (a copy keeps its answer's label). */
   listRowsToCopy(
@@ -1168,11 +1154,12 @@ export interface ConversationRepository {
     sessionIds: readonly string[],
     orgId: string,
   ): Promise<Array<Record<string, unknown>>>;
-  /** The live rows of a session before a place in it, oldest first. */
+  /** The live rows of a session before a place in it, oldest first; `withLabels` also reads each row's `label`. */
   listLiveRowsBefore(
     sessionId: string,
     seq: number,
     tx?: Tx,
+    opts?: { withLabels?: boolean },
   ): Promise<Array<Record<string, unknown>>>;
   /** How many live rows the session has. */
   countLiveRows(sessionId: string, orgId: string): Promise<number>;
@@ -1193,6 +1180,8 @@ export interface ConversationRepository {
       sort?: 1 | -1;
       /** Conditions an edition adds to the rows read (`RowRange.edition`). */
       edition?: unknown;
+      /** Also each row's `label`, which no other read returns. */
+      withLabels?: boolean;
     },
     tx?: Tx,
   ): Promise<Array<Record<string, unknown>>>;

@@ -148,9 +148,7 @@ export interface ConversationChatMessages {
   author_user_id: string | null;
   requested_by: string | null;
   in_reply_to: string | null;
-  run_id: string | null;
   answer_match_type: string | null;
-  error_code: string | null;
   unavailable_tools: unknown;
   ext: Generated<unknown>;
 }
