@@ -95,6 +95,36 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
           expect(await discard).to.deep.equal({ sessions: 1, messages: 1 });
         });
       });
+
+      it('takes the closures of its answers with it, also those saved without a chat id', async () => {
+        const org = newId(), user = newId();
+        const open = () =>
+          conversations.openSession(
+            { orgId: org, userId: user, initiator: user, title: 'chat', lastActivityAt: Date.now(), status: 'Complete', sessionType: 'chat' },
+            { messageType: 'user_query', content: 'q' },
+          );
+        const gone = await open();
+        const kept = await open();
+        const firstRowOf = (sessionId: string) =>
+          stack.admin(async (c) =>
+            String((await c.query('SELECT id FROM conversation.chat_messages WHERE org_id = $1 AND session_id = $2', [org, sessionId])).rows[0].id),
+          );
+        const goneRow = await firstRowOf(gone._id);
+        const keptRow = await firstRowOf(kept._id);
+        const closure = (rowId: string, ver: string, sessionId?: string) => ({
+          _id: `${rowId}@${ver}`, orgId: org, ...(sessionId ? { sessionId } : {}), rowId, ver, rev: 1, size: 0, digest: 'd', at: new Date(),
+        });
+        await conversations.saveAnswerClosures(org, [
+          closure(goneRow, 'v1', gone._id),
+          closure(goneRow, 'v2'), // saved without its chat id: found by its answer's row
+          closure(keptRow, 'v1'), // another chat's: stays
+        ] as never);
+        await conversations.discardSession(gone._id, org);
+        const left = await stack.admin(async (c) =>
+          (await c.query('SELECT id FROM conversation.answer_closures WHERE org_id = $1 ORDER BY id', [org])).rows.map((r) => String(r.id)),
+        );
+        expect(left).to.deep.equal([`${keptRow}@v1`]);
+      });
     });
 
     describe("an edition's conditions", () => {
