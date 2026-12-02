@@ -3327,7 +3327,8 @@ async function deleteAgentChatWithErasure(
       {
         set: { isDeleted: true, deletedBy: userId, lastActivityAt: Date.now() },
       },
-      { tx },
+      // The deleted chat is sent back as the response: its metadata must serialise as on main (a Map as an object).
+      { tx, json: true },
     );
     if (saved) {
       await markErasureRequested(saved._id, String(ref.orgId), Date.now(), tx);
@@ -3948,6 +3949,8 @@ export const handleRegenerationSuccess = async (
         );
         removedIds = staleAskToolCallIds;
       } catch (cleanupErr: unknown) {
+        // On PostgreSQL the failed statement has already ended the transaction: its unit needs the error to retry.
+        if (tx?.store === 'postgres') throw cleanupErr;
         logger.warn(
           'Failed to drop stale ask_user_question rows after regenerate',
           {
