@@ -554,7 +554,12 @@ export async function findSession(
 export async function updateSession(
   ref: SessionRef,
   patch: SessionPatch,
-  opts: { tx?: Tx; runValidators?: boolean; timestamps?: boolean } = {},
+  opts: {
+    tx?: Tx;
+    runValidators?: boolean;
+    timestamps?: boolean;
+    json?: boolean;
+  } = {},
 ): Promise<ChatSessionDto | null> {
   const session = sessionOf(opts.tx);
   const doc = await ChatSession.findOneAndUpdate(
@@ -567,7 +572,9 @@ export async function updateSession(
       ...(opts.timestamps === false && { timestamps: false }),
     },
   );
-  return doc ? toPlain<ChatSessionDto>(doc) : null;
+  return doc
+    ? toPlain<ChatSessionDto>(doc, opts.json ? { json: true } : undefined)
+    : null;
 }
 
 /** How many `conversationErrors` a session keeps, newest last. */

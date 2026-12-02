@@ -301,14 +301,8 @@ const retireRow = async (
     );
     if (!stored) return false;
     const labelHistory = archivedLabelHistory(stored, removedAt);
-    if (!labelHistory) {
-      return setRowFields(
-        scope.sessionId,
-        { id, orgId: scope.orgId },
-        emptied,
-        tx,
-      );
-    }
+    // A row read without a label is also emptied only while it is still at that version: if another write gave it
+    // a label in between, the next attempt reads it again and archives that label.
     const retired = await setRowFields(
       scope.sessionId,
       {
@@ -316,9 +310,11 @@ const retireRow = async (
         orgId: scope.orgId,
         ...(attempt < LABEL_WRITE_ATTEMPTS && { sameVersionAs: stored }),
       },
-      { ...emptied, labelVer: newObjectId(), labelHistory },
+      labelHistory
+        ? { ...emptied, labelVer: newObjectId(), labelHistory }
+        : emptied,
       tx,
-      ['provenance'],
+      labelHistory ? ['provenance'] : [],
     );
     if (retired || attempt >= LABEL_WRITE_ATTEMPTS) return retired;
   }
@@ -515,18 +511,7 @@ export async function listLiveRowsIn(
   limit: number,
   tx?: Tx,
 ): Promise<Array<Record<string, unknown>>> {
-  const filter: Filter = {
-    sessionId,
-    orgId,
-    ...(where.messageType !== undefined && {
-      messageType:
-        typeof where.messageType === 'string'
-          ? where.messageType
-          : { $in: [...where.messageType] },
-    }),
-    ...(where.seq !== undefined && { seq: { ...where.seq } }),
-    ...NOT_REMOVED,
-  };
+  const filter: Filter = { sessionId, ...rangeFilter(where), orgId };
   let query = ChatSessionMessage.find(filter).sort({ seq: sort }).limit(limit);
   const session = sessionOf(tx);
   if (session) {
@@ -542,15 +527,30 @@ const editionRowFilter = (edition: unknown): Filter =>
     ? {}
     : editionCompilers<Filter>('mongo').rowCondition(edition);
 
-/** A range as conditions on a session's rows: the removed ones and the edition's excluded type left out. */
+/** The types a range asks for and the one it leaves out, as one condition on `messageType`; none when it names neither. */
+const messageTypeFilter = (where: RowRange): Filter => {
+  const { messageType, notMessageType } = where;
+  if (messageType === undefined && notMessageType === undefined) return {};
+  if (notMessageType === undefined && typeof messageType === 'string') {
+    return { messageType };
+  }
+  return {
+    messageType: {
+      ...(typeof messageType === 'string' && { $eq: messageType }),
+      ...(messageType !== undefined &&
+        typeof messageType !== 'string' && { $in: [...messageType] }),
+      ...(notMessageType !== undefined && { $ne: notMessageType }),
+    },
+  };
+};
+
+/** A range as conditions on a session's rows: the removed ones left out, and only the types it asks for. */
 const rangeFilter = (where: RowRange): Filter => ({
   ...editionRowFilter(where.edition),
   ...(where.orgId !== undefined && { orgId: where.orgId }),
   ...(where.seq !== undefined && { seq: { ...where.seq } }),
   ...NOT_REMOVED,
-  ...(where.notMessageType !== undefined && {
-    messageType: { $ne: where.notMessageType },
-  }),
+  ...messageTypeFilter(where),
 });
 
 export async function findLiveRowIn(

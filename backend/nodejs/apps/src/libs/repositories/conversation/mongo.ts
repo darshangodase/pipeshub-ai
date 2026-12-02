@@ -131,7 +131,10 @@ const kindFilter = (scope: SessionScope): Record<string, unknown> => ({
   sessionType: scope.kind === 'chat' ? 'chat' : 'agent',
 });
 
-/** Who may delete or archive a chat: the person who started it, or a member it was shared with for writing. */
+/**
+ * Who may delete or archive a chat, beside the owner check every caller adds (`userId`): the owner qualifies when they
+ * started it or are also a member with write access. A member who is not the owner never qualifies.
+ */
 const initiatorOrWriter = (userId: string): Record<string, unknown>[] => [
   { initiator: userId },
   { 'sharedWith.userId': userId, 'sharedWith.accessLevel': 'write' },
@@ -549,7 +552,12 @@ export class MongoConversationRepository implements ConversationRepository {
   updateSession(
     ref: SessionRef,
     patch: SessionPatch,
-    opts?: { tx?: Tx; runValidators?: boolean; timestamps?: boolean },
+    opts?: {
+      tx?: Tx;
+      runValidators?: boolean;
+      timestamps?: boolean;
+      json?: boolean;
+    },
   ): Promise<ChatSessionDto | null> {
     return scopedReads.updateSession(ref, patch, opts);
   }
@@ -2458,7 +2466,8 @@ export class MongoConversationRepository implements ConversationRepository {
     await Citation.updateMany(
       {
         _id: { $in: ids.map(oid) },
-        orgId,
+        // A citation keeps its org in its metadata; a top-level `orgId` is not in the schema, so a query drops it.
+        'metadata.orgId': orgId,
         isDeleted: false,
       },
       {
