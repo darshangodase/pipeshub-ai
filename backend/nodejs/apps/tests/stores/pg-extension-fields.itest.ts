@@ -101,6 +101,18 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
       expect(row.nested).to.deep.equal({});
     });
 
+    it('a list add compares whole elements: a list that holds [1, 2] still takes [1], and an equal element is not added twice', async () => {
+      const org = newId();
+      const made = await newSession(org, { list: [[1, 2], { a: 1, b: 2 }] });
+      const ref = { id: made._id, orgId: org };
+      await repo.updateSession(ref, { addToSet: { list: [1] } });
+      await repo.updateSession(ref, { addToSet: { list: { a: 1 } } });
+      await repo.updateSession(ref, { addToSet: { list: [1, 2] } });
+      await repo.updateSession(ref, { addToSet: { list: [1] } });
+      const row = (await repo.findById(ref.id)) as unknown as Record<string, unknown>;
+      expect(row.list).to.deep.equal([[1, 2], { a: 1, b: 2 }, [1], { a: 1 }]);
+    });
+
     it('a patch of many list adds applies each of them, and a take from a list that is not there leaves it out', async () => {
       const org = newId();
       const made = await newSession(org, { nested: { l0: ['x'] } });

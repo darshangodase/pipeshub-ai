@@ -1743,17 +1743,25 @@ export class PgConversationRepository
         '/* pipeshub:conversation.discard_session_lock */ SELECT s.id FROM conversation.chat_sessions s WHERE s.org_id = $1 AND s.id = $2::text FOR UPDATE',
         [k.orgId, oid],
       );
+      // Its answers' closures before its messages. A closure saved or imported without a chat id is found by its
+      // answer's row, so it must go while those rows still exist.
+      await k.query(
+        '/* pipeshub:conversation.discard_session_closures */ DELETE FROM conversation.answer_closures WHERE org_id = $1 AND session_id = $2::text',
+        [k.orgId, oid],
+      );
+      await k.query(
+        `/* pipeshub:conversation.discard_session_row_closures */ DELETE FROM conversation.answer_closures c
+          USING conversation.chat_messages m
+          WHERE c.org_id = $1 AND c.session_id IS NULL AND m.org_id = $1 AND m.session_id = $2::text AND c.row_id = m.id`,
+        [k.orgId, oid],
+      );
       const messages = await k.query(
         '/* pipeshub:conversation.discard_session_messages */ DELETE FROM conversation.chat_messages WHERE org_id = $1 AND session_id = $2::text',
         [k.orgId, oid],
       );
-      // Members follow the session (the foreign key cascades); its answers' closures do not.
+      // Members follow the session (the foreign key cascades).
       const sessions = await k.query(
         '/* pipeshub:conversation.discard_session */ DELETE FROM conversation.chat_sessions WHERE org_id = $1 AND id = $2::text',
-        [k.orgId, oid],
-      );
-      await k.query(
-        '/* pipeshub:conversation.discard_session_closures */ DELETE FROM conversation.answer_closures WHERE org_id = $1 AND session_id = $2::text',
         [k.orgId, oid],
       );
       return {

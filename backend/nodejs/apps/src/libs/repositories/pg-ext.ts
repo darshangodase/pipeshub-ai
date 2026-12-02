@@ -39,8 +39,12 @@ const PARENT = "COALESCE((@{E}) #> @{AT}, '{}'::jsonb)";
 const LIST = "COALESCE((@{E}) #> @{AT}, '[]'::jsonb)";
 const INCREMENTED =
   'to_jsonb(COALESCE(((@{E}) #>> @{AT})::numeric, 0) + @{N}::numeric)';
+/**
+ * Adds the value unless an element of the list equals it. Containment (`@>`) would not do: `[[1,2]]` contains `[[1]]`,
+ * so adding `[1]` there would be skipped although no element is `[1]`. A value that is not a list is handled as before.
+ */
 const ADDED =
-  'CASE WHEN @{L} @> jsonb_build_array(@{V}) THEN @{L} ELSE @{L} || jsonb_build_array(@{V}) END';
+  "CASE WHEN jsonb_typeof(@{L}) <> 'array' THEN @{L} || jsonb_build_array(@{V}) WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(@{L}) AS x(v) WHERE x.v = @{V}) THEN @{L} ELSE @{L} || jsonb_build_array(@{V}) END";
 const PULLED =
   "COALESCE((SELECT jsonb_agg(x.v ORDER BY x.n) FROM jsonb_array_elements(@{L}) WITH ORDINALITY AS x(v, n) WHERE x.v <> @{V}), '[]'::jsonb)";
 /** A removal from an array that is not there leaves the value as it is, as the document store does. */
