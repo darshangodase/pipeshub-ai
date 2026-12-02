@@ -47,7 +47,8 @@ const world = () => {
       }
       return read
     },
-    updateSession: async (_ref: unknown, patch: { set: { sharedWith: typeof sharedWith } }) => {
+    // The sharing service writes the member ids as driver ids, so they are read back as text.
+    updateSession: async (_ref: unknown, patch: { set: { sharedWith: Array<{ userId: unknown; accessLevel: string }> } }) => {
       sharedWith = patch.set.sharedWith.map((s) => ({ userId: String(s.userId), accessLevel: s.accessLevel }))
       return row()
     },
