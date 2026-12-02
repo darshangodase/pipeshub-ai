@@ -52,6 +52,8 @@ describe('libs/services/outbox: events relayed with signing on', () => {
       markFailed: async (id: string) => {
         failed.push(id);
       },
+      // No change stream: the test drains by hand.
+      insertStream: () => undefined,
     } as unknown as OutboxRepository;
   };
 
