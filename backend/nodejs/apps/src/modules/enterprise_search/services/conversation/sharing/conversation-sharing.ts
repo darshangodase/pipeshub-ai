@@ -10,6 +10,7 @@ import {
   type SessionRef,
 } from '../../../../../libs/repositories/conversation';
 import { createUnitOfWork } from '../../../../../libs/repositories/doc-store';
+import { docStore } from '../../../../../libs/repositories/store-select';
 import { idOf, isValidId } from '../../../../../libs/repositories/ids';
 import { toDriverId } from '../../../../../libs/repositories/mongo';
 import type { Tx } from '../../../../../libs/repositories/uow';
@@ -112,6 +113,25 @@ const requestIdOf = (identity: CallerIdentity): { requestId?: string } => {
   return typeof id === 'string' ? { requestId: id } : {};
 };
 
+/**
+ * On PostgreSQL, locks the chat's row to the end of `tx`, so a share and an unshare of the same chat each read the
+ * list the other wrote: neither writes back a list read before the other committed. MongoDB is left as it was: its
+ * transactions already fail one of two writes to the same chat.
+ */
+const lockForShareChange = async (
+  grant: ConversationAccessGrant,
+  identity: CallerIdentity,
+  tx: Tx | undefined,
+): Promise<void> => {
+  if (docStore() !== 'postgres' || tx === undefined) return;
+  await getConversationRepository().findHarnessSession(
+    grant.session._id.toString(),
+    identity.orgId,
+    { forUpdate: true },
+    tx,
+  );
+};
+
 /** An ObjectId is hex, so 'ABC' and 'abc' name the same user: compare and de-duplicate on one form. */
 const normalizedIds = (userIds: readonly string[]): string[] => [
   ...new Set(userIds.map((id) => id.toLowerCase())),
@@ -167,6 +187,7 @@ export class ConversationSharing implements IConversationSharing {
       grant,
       identity,
       async (tx, before) => {
+        await lockForShareChange(grant, identity, tx);
         const conversation = await getConversationRepository().findSession(
           sharedRef(grant, identity),
           { tx },
@@ -250,6 +271,7 @@ export class ConversationSharing implements IConversationSharing {
       grant,
       identity,
       async (tx, before) => {
+        await lockForShareChange(grant, identity, tx);
         const conversation = await findConversation(tx);
         if (!conversation) {
           throw new NotFoundError('Conversation not found or unauthorized');

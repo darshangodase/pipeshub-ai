@@ -6,6 +6,8 @@ import {
   InternalServerError,
 } from '../../../libs/errors/http.errors';
 import { Logger } from '../../../libs/services/logger.service';
+import { docStore } from '../../../libs/repositories/store-select';
+import type { Tx } from '../../../libs/repositories/uow';
 import {
   getConversationRepository,
   type MessageDto,
@@ -254,15 +256,23 @@ export const completeTurn = async (
   }
 
   try {
-    const saved = await saveCompleteConversation(
-      conversation,
-      response.data,
-      String(conversation.orgId),
-      undefined,
-      options.modelInfo,
-      options.run,
-      options.answer,
-    );
+    const data = response.data;
+    const save = (tx: Tx | undefined) =>
+      saveCompleteConversation(
+        conversation,
+        data,
+        String(conversation.orgId),
+        tx,
+        options.modelInfo,
+        options.run,
+        options.answer,
+      );
+    // On PostgreSQL a turn with no lease (a first turn) saves its answer, its citations and the chat's status in one
+    // unit, so a failed status write leaves no answer behind beside the error it records. MongoDB saves as before.
+    const saved =
+      docStore() === 'postgres' && options.run?.lease === undefined
+        ? await inShortTransaction(save)
+        : await save(undefined);
     return {
       conversation: saved,
       // Python omits `citations` on some agent answers despite the type.
