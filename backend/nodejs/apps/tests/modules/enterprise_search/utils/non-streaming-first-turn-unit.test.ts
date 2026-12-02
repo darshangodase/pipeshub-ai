@@ -7,9 +7,10 @@ import * as utils from '../../../../src/modules/enterprise_search/utils/utils'
 import { completeTurn } from '../../../../src/modules/enterprise_search/utils/non-streaming-chat'
 
 /**
- * A first turn holds no lease. On PostgreSQL its answer, citations and the chat's status are saved in one unit, so a
- * status write that fails takes the answer with it and only the error row the failure writes remains. MongoDB saves
- * with no unit, as before.
+ * A first turn holds no lease. On PostgreSQL its answer, citations and the chat's status are saved in one unit inside the
+ * save, so a status write that fails takes the answer with it and only the error row the failure writes remains; the
+ * real rollback is covered on PostgreSQL in tests/stores/pg-non-streaming-turn.itest.ts. MongoDB saves with no unit,
+ * as before.
  */
 describe('the save of a non-streaming first turn', () => {
   const env = process.env.DOC_STORE
@@ -48,22 +49,20 @@ describe('the save of a non-streaming first turn', () => {
     else process.env.DOC_STORE = env
   })
 
-  it('on PostgreSQL, saves in one unit', async () => {
+  it('on PostgreSQL, asks the save for a unit of its own, and opens none around it', async () => {
     process.env.DOC_STORE = 'postgres'
     const save = sinon.stub(utils, 'saveCompleteConversation').resolves({})
     await completeTurn(options())
-    expect(units).to.have.length(1)
-    expect(save.firstCall.args[3]).to.equal(units[0]?.tx)
-    expect(units[0]?.outcome).to.equal('commit')
+    // The unit wraps only the answer's writes, inside the save: the response is built after it commits.
+    expect(units).to.have.length(0)
+    expect(save.firstCall.args[3]).to.equal(undefined)
+    expect(save.firstCall.args[7]).to.equal(true)
   })
 
-  it('on PostgreSQL, a save whose status write fails rolls back before the failure is recorded', async () => {
+  it('on PostgreSQL, a save that fails is recorded as a failure', async () => {
     process.env.DOC_STORE = 'postgres'
     sinon.stub(utils, 'saveCompleteConversation').rejects(new Error('Failed to update conversation'))
-    const failed = sinon.stub(utils, 'markConversationFailed').callsFake(async () => {
-      expect(units[0]?.outcome).to.equal('rollback')
-      return undefined as never
-    })
+    const failed = sinon.stub(utils, 'markConversationFailed').resolves(undefined as never)
     let thrown: unknown
     await completeTurn(options()).catch((error: unknown) => (thrown = error))
     expect(thrown).to.be.instanceOf(Error)
@@ -76,5 +75,6 @@ describe('the save of a non-streaming first turn', () => {
     await completeTurn(options())
     expect(units).to.have.length(0)
     expect(save.firstCall.args[3]).to.equal(undefined)
+    expect(save.firstCall.args[7]).to.equal(false)
   })
 })

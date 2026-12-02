@@ -102,6 +102,7 @@ import {
   LeaseLostError,
 } from '../services/conversation/turn/run-lease';
 import {
+  inShortTransaction,
   stampTurnRow,
   TurnRun,
   turnWrite,
@@ -2639,6 +2640,12 @@ export interface CompletedTurnOptions {
     citations: StoredCitation[],
   ) => void;
   answer?: TurnAnswerHooks;
+  /**
+   * With no lease and no `session`: the answer, its citations and the chat's status commit in one short unit of their
+   * own, so a failed status write leaves no answer behind. The response is built after that unit commits, so a failed
+   * reload of the chat's rows can no longer undo the answer.
+   */
+  ownUnit?: boolean;
 }
 
 /** A citation the AI service sent, as a turn stores it: under the org of the run. */
@@ -2718,7 +2725,7 @@ export const saveCompletedTurn = async (
 
     // Insert the answer before the session write — see "Ordering" in the Phase 1 plan: a crash
     // between the two leaves a persisted message under a stale (Inprogress) status, which is recoverable.
-    const insertedMessage = await turnWrite(run, session, async (tx) => {
+    const write = async (tx: Tx | undefined): Promise<MessageDto> => {
       const stored = await conversations().insertDraftedCitations(
         citations,
         tx,
@@ -2740,7 +2747,11 @@ export const saveCompletedTurn = async (
       await options.answer?.stored(inserted, { conversation, run, tx });
       citations = stored;
       return inserted;
-    });
+    };
+    const insertedMessage =
+      options.ownUnit === true && run?.lease === undefined && !session
+        ? await inShortTransaction(write)
+        : await turnWrite(run, session, write);
     const answer: Record<string, unknown> = { ...insertedMessage };
     options.onSaved?.(answer, citations);
 
@@ -2773,6 +2784,7 @@ export const saveCompleteConversation = (
   modelInfo?: IAIModel,
   run?: TurnRun,
   answer?: TurnAnswerHooks,
+  ownUnit?: boolean,
 ): Promise<Record<string, unknown>> =>
   saveCompletedTurn(conversation, completeData, orgId, {
     session,
@@ -2780,6 +2792,7 @@ export const saveCompleteConversation = (
     assignModelInfo: true,
     run,
     answer,
+    ...(ownUnit === true && { ownUnit }),
   });
 
 /** An entry for the session's `conversationErrors`, with the AG-UI run-error metadata filled in. */

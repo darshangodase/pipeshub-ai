@@ -657,7 +657,8 @@ const TURN_READ_STEPS = 10;
  * The rows a page's first and last turns hold past its edges. A turn's rows go with its hidden answer wherever they
  * sit, and a turn can run past either edge of the page, so the rows back to the turn's question and forward to the
  * next one are read through the repository and judged with the page. Each side reads at most `TURN_READ_STEPS` steps
- * of `TURN_READ_ROWS`; past that the turn's rows on the page are hidden as unconfirmed, never shown.
+ * of `TURN_READ_ROWS`; past that the turn's rows on the page are hidden as unconfirmed, never shown. An edition's row
+ * filter (`filter`) is read with them, so the rows around the page are the same rows its `skip` and `total` count.
  */
 interface TurnEdges<M> {
   lead: M[];
@@ -671,12 +672,14 @@ const turnEdgesOf = async <M extends ViewerMessage>(
   messages: M[],
   skip: number,
   total: number,
+  filter?: unknown,
 ): Promise<TurnEdges<M>> => {
   const read = async (from: number, limit: number): Promise<M[]> =>
     (await getMessages(conversation._id, {
       orgId: conversation.orgId,
       skip: from,
       limit,
+      ...(filter !== undefined && { filter }),
     })) as M[];
   let lead: M[] = [];
   let leadUnknown = false;
@@ -901,6 +904,8 @@ const redactPageForViewer = async <M extends object>(
   citationsDecided = false,
   // The harness's citation check could not be made: another person's answers are unconfirmed.
   checkFailed = false,
+  // The edition's row filter the page was read with: the rows around the page are read with it too.
+  filter?: unknown,
 ): Promise<M[]> => {
   // The reader check sees the page's first and last turns whole, as it sees a whole chat: a card goes with its
   // turn's answer, and an answer with its turn's question, wherever the page's edge falls.
@@ -909,6 +914,7 @@ const redactPageForViewer = async <M extends object>(
     messages as unknown as ViewerMessage[],
     skip,
     total,
+    filter,
   );
   const lead = edges.lead as unknown as M[];
   const all = [...lead, ...messages, ...(edges.trail as unknown as M[])];
@@ -1616,6 +1622,7 @@ export const getConversationById =
         rowOwnerOf(initiatorId),
         checks.citations?.checksRecords() === true,
         viewerRead.checkFailed,
+        rowFilter,
       );
       // A row the caller is given none of (the reader check's `absent`) is left out, not even shown as hidden.
       const redacted = withoutAbsent(
@@ -6592,6 +6599,7 @@ export const getAgentConversationById =
         rowOwnerOf(initiatorId),
         checks.citations?.checksRecords() === true,
         viewerRead.checkFailed,
+        rowFilter,
       );
       // A row the caller is given none of (the reader check's `absent`) is left out, not even shown as hidden.
       const redacted = withoutAbsent(
