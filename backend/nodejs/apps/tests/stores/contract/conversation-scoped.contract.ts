@@ -210,6 +210,22 @@ export function describeScopedConversationContract(fx: ScopedConversationFixture
       expect(await repo.findSession({ id: fx.newId(), orgId: org })).to.equal(null);
     });
 
+    it('a dotted field names only that part of the field, to read and to leave out', async () => {
+      const org = fx.newId(), owner = fx.newId();
+      const s = await open(org, owner, { metadata: { forkOrigin: { from: 'a', at: 1 }, note: 'n' } });
+      const ref = { id: s._id, orgId: org };
+      // a store may give the field as a map, as the document schema keeps it
+      const plain = (v: unknown): unknown => (v instanceof Map ? Object.fromEntries(v) : v);
+      const named = (await repo.findSession(ref, { fields: { include: ['metadata.forkOrigin.from', 'title'] } })) as Record<string, unknown>;
+      expect(Object.keys(named).sort()).to.deep.equal(['_id', 'metadata', 'title']);
+      expect(plain(named.metadata)).to.deep.equal({ forkOrigin: { from: 'a' } });
+      const two = (await repo.findSession(ref, { fields: { include: ['metadata.forkOrigin', 'metadata.note'] } })) as Record<string, unknown>;
+      expect(plain(two.metadata)).to.deep.equal({ forkOrigin: { from: 'a', at: 1 }, note: 'n' });
+      const without = (await repo.findSession(ref, { fields: { exclude: ['metadata.note', 'metadata.none.deeper'] } })) as Record<string, unknown>;
+      expect(plain(without.metadata)).to.deep.equal({ forkOrigin: { from: 'a', at: 1 } });
+      expect(without.title).to.equal('chat');
+    });
+
     it('reads a detail\'s fields before its rows, with the newest saved failure only', async () => {
       const org = fx.newId(), owner = fx.newId();
       const s = await open(org, owner, { sessionType: 'agent', agentKey: 'ag', conversationSource: 'agent_chat' });
@@ -564,6 +580,12 @@ export function describeScopedConversationContract(fx: ScopedConversationFixture
       expect((await repo.findLiveRowIn(s._id, tool._id, { seq: { $gte: tool.seq } }))?._id).to.equal(tool._id);
       expect(await repo.countLiveRowsIn(s._id, { notMessageType: 'tool_call' })).to.equal(4);
       expect(await repo.countLiveRowsIn(s._id, { seq: { $lt: second.seq } })).to.equal(2);
+      // every condition of a range holds on every read: the types asked for, and a type left out on a page
+      expect(await repo.findLiveRowIn(s._id, second._id, { messageType: 'bot_response' })).to.equal(null);
+      expect((await repo.findLiveRowIn(s._id, last._id, { messageType: ['bot_response'] }))?._id).to.equal(last._id);
+      expect(await repo.countLiveRowsIn(s._id, { messageType: 'user_query' })).to.equal(2);
+      expect(await repo.countLiveRowsIn(s._id, { messageType: ['user_query', 'tool_call'], notMessageType: 'tool_call' })).to.equal(2);
+      expect(ids(await repo.listLiveRowsIn(s._id, org, { notMessageType: 'user_query' }, -1, 2))).to.deep.equal([last._id, tool._id]);
       expect(await repo.listLiveMarkerContents(s._id, { seq: { $lte: second.seq } })).to.deep.equal(['see ::artifact[a1] here']);
       const copies = await repo.listRowsToCopy(s._id, { seq: { $gte: marked.seq } }, 2);
       expect(ids(copies)).to.deep.equal([marked._id, second._id]);
@@ -656,6 +678,11 @@ export function describeScopedConversationContract(fx: ScopedConversationFixture
       const kept = (await repo.listAnswerClosures(org, [key])).get(key);
       expect(kept).to.deep.equal(closure(2));
       expect((await repo.listAnswerClosures(fx.newId(), [key])).size).to.equal(0);
+      // a batch that names the same key twice keeps the last one, and writes the rest of the batch too
+      const otherKey = `${fx.newId()}@${fx.newId()}`;
+      await repo.saveAnswerClosures(org, [closure(4), { ...closure(1), _id: otherKey }, closure(5)]);
+      expect((await repo.listAnswerClosures(org, [key])).get(key)).to.deep.equal(closure(5));
+      expect((await repo.listAnswerClosures(org, [otherKey])).get(otherKey)?.digest).to.equal('digest-1');
       await repo.discardSession(s._id, org);
       expect((await repo.listAnswerClosures(org, [key])).size).to.equal(0);
     });

@@ -594,10 +594,7 @@ async function writeFields(
         : 'm.label_ver IS NULL',
     );
   }
-  if (where.edition !== undefined)
-    conds.push(
-      editionCompilers<PgFragment>('postgres').rowCondition(where.edition)(p),
-    );
+  if (where.edition !== undefined) conds.push(editionRowSql(where.edition, p));
   const text = fill(SET_ROW_FIELDS, {
     SET: set.map((c) => `${c},`).join(' '),
     REV: p.add(changeRev),
@@ -742,11 +739,14 @@ const LIVE_ROWS = {
     WHERE m.org_id = $1 AND m.session_id = $2::text AND m.removed_at IS NULL AND @{WHERE} ORDER BY m.seq DESC OFFSET $3 LIMIT $4`),
 };
 
-/** An edition's conditions on the rows read, compiled by its PostgreSQL compiler; none when it adds none. */
+/**
+ * An edition's conditions on the rows read, compiled by its PostgreSQL compiler; none when it adds none. Grouped, as it
+ * joins other conditions with AND and may hold an OR of its own.
+ */
 const editionRowSql = (edition: unknown, p: Params): string =>
   edition === undefined
     ? 'TRUE'
-    : editionCompilers<PgFragment>('postgres').rowCondition(edition)(p);
+    : `(${editionCompilers<PgFragment>('postgres').rowCondition(edition)(p)})`;
 
 /** A session's live rows, `seq`-ordered, as stored (citations populated when asked). A zero-row page reads nothing. */
 export function listLiveRows(
@@ -881,16 +881,8 @@ export function listLiveRowsIn(
     const p = new Params();
     p.add(k.orgId);
     p.add(sid);
-    const conds: string[] = [];
-    if (where.messageType !== undefined)
-      conds.push(
-        typeof where.messageType === 'string'
-          ? `m.message_type = ${p.add(where.messageType)}`
-          : `m.message_type = ANY(${p.add([...where.messageType])}::text[])`,
-      );
-    conds.push(...seqSql(where.seq, p));
     const text = fill(LIVE_ROWS_IN, {
-      WHERE: conds.length ? conds.join(' AND ') : 'TRUE',
+      WHERE: rangeSql(k, where, p),
       ORDER: sort === 1 ? 'm.seq' : 'm.seq DESC',
       LIM: p.add(limit > 0 ? limit : null),
     });
@@ -899,10 +891,20 @@ export function listLiveRowsIn(
   });
 }
 
-/** A range's conditions on a session's rows (beside its org, session and liveness): `seq` bounds and a type left out. */
+/**
+ * A range's conditions on a session's rows (beside its org, session and liveness): the types it asks for, `seq` bounds,
+ * the edition's conditions and a type left out.
+ */
 function rangeSql(k: PgKernelTx, where: RowRange, p: Params): string {
   if (where.orgId !== undefined) assertOrg(k, where.orgId);
-  const conds = seqSql(where.seq, p);
+  const conds: string[] = [];
+  if (where.messageType !== undefined)
+    conds.push(
+      typeof where.messageType === 'string'
+        ? `m.message_type = ${p.add(where.messageType)}`
+        : `m.message_type = ANY(${p.add([...where.messageType])}::text[])`,
+    );
+  conds.push(...seqSql(where.seq, p));
   if (where.edition !== undefined) conds.push(editionRowSql(where.edition, p));
   if (where.notMessageType !== undefined)
     conds.push(`m.message_type <> ${p.add(where.notMessageType)}`);

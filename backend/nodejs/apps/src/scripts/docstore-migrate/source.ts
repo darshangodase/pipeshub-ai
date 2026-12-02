@@ -19,6 +19,26 @@ import {
 import type { CollectionMapping } from './mapping/types';
 import { fieldCarrier } from './mapping';
 
+/**
+ * A value with its dates tagged as `encodeExt` tags them. A BSON value (an id, an int64, a decimal, binary) is left as it
+ * is, so `neutral` gives it the same form it gives the value anywhere else (an int64 a number): `encodeExt` knows only
+ * the values the application writes, and would copy such a value's inner fields as an object.
+ */
+function withDatesTagged(v: unknown): unknown {
+  if (v === null || typeof v !== 'object') return v;
+  if (v instanceof Date) return encodeExt(v);
+  if ('_bsontype' in v || Buffer.isBuffer(v)) return v;
+  if (Array.isArray(v)) return v.map(withDatesTagged);
+  const entries =
+    v instanceof Map
+      ? [...(v as Map<unknown, unknown>)].map(([k, x]) => [String(k), x])
+      : Object.entries(v);
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of entries)
+    if (x !== undefined) out[k as string] = withDatesTagged(x);
+  return out;
+}
+
 /** The document with the fields a build's schema adds in their `ext` form (dates tagged, ids as hex). */
 function withTaggedExtensionFields(
   raw: Record<string, unknown>,
@@ -26,7 +46,7 @@ function withTaggedExtensionFields(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw };
   for (const name of Object.keys(extensionFields()[target]))
-    if (out[name] !== undefined) out[name] = encodeExt(out[name]);
+    if (out[name] !== undefined) out[name] = withDatesTagged(out[name]);
   return out;
 }
 

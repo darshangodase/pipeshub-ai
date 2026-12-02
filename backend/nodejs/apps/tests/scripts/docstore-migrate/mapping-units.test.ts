@@ -11,6 +11,8 @@ import { importUserDocs, userRow } from '../../../src/libs/repositories/user/pg-
 import { MAPPINGS } from '../../../src/scripts/docstore-migrate/mapping'
 import { SourceReport, prepareSource, toNeutral } from '../../../src/scripts/docstore-migrate/source'
 import { stripNulCounted } from '../../../src/scripts/docstore-migrate/canonical'
+import { registerExtensionFields } from '../../../src/libs/repositories/extension-fields'
+import { Long, ObjectId } from 'mongodb'
 import { idFilter, idString } from '../../../src/scripts/docstore-migrate/mongo-read'
 import { loadConfig } from '../../../src/scripts/docstore-migrate/config'
 import { canon } from '../../../src/scripts/docstore-migrate/state'
@@ -150,6 +152,17 @@ describe('docstore-migrate source preparation', () => {
     expect(rep.applied.size).to.be.greaterThan(0)
   })
 
+  it('a Compare models branch is not copied, so it never lists as an ordinary chat; the chat it branched from is', () => {
+    const m = MAPPINGS.find((x) => x.collection === 'chatSessions')!
+    const rep = new SourceReport()
+    const chat = { _id: new ObjectId(I), orgId: new ObjectId(O), userId: new ObjectId(U), sessionType: 'chat', title: 't' }
+    expect(prepareSource(m, chat, rep)).to.not.equal(null)
+    expect(prepareSource(m, { ...chat, _id: new ObjectId(U), compareOf: new ObjectId(I), compareFromMessageId: new ObjectId(O) }, rep)).to.equal(null)
+    expect([...rep.skipped.keys()]).to.deep.equal([
+      'a Compare models branch: Compare models is off on the PostgreSQL document store, so branches are not copied',
+    ])
+  })
+
   it('a report adds up and prints as JSON', () => {
     const a = new SourceReport()
     a.bump('x')
@@ -171,6 +184,20 @@ describe('docstore-migrate source preparation', () => {
     const counts = new Map<string, number>()
     expect(stripNulCounted({ k: 'v\u0000' }, counts)).to.deep.equal({ k: 'v' })
     expect(counts.get('k')).to.equal(1)
+  })
+
+  it("a build's extension field keeps its dates tagged, and an int64 or an id in it reads as it does in any other field", () => {
+    registerExtensionFields({ session: { big: {}, when: {}, nested: {} }, message: {}, project: {} })
+    try {
+      const raw = { _id: I, big: Long.fromNumber(5), when: new Date(T), nested: { n: Long.fromNumber(7), by: new ObjectId(U), at: [new Date(T)] }, other: Long.fromNumber(9) }
+      const doc = toNeutral(raw, new SourceReport(), 'chatSessions', 'session')
+      expect(doc.big).to.equal(5)
+      expect(doc.when).to.deep.equal({ $date: T })
+      expect(doc.nested).to.deep.equal({ n: 7, by: U, at: [{ $date: T }] })
+      expect(doc.other).to.equal(9)
+    } finally {
+      registerExtensionFields(undefined)
+    }
   })
 
   it('checkpoint ids: an ObjectId when 24 hex digits, otherwise the text; text is lower-case', () => {
