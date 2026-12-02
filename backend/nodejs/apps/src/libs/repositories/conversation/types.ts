@@ -771,11 +771,19 @@ export interface ConversationRepository {
     title: string,
     tx?: Tx,
   ): Promise<ChatSessionDto | null>;
-  /** Applies the patch to that conversation and returns it as saved; null when it no longer matches. */
+  /**
+   * Applies the patch to that conversation and returns it as saved; null when it no longer matches. With `json`, the
+   * result is shaped as a response would serialise it (maps as plain objects), for a caller that sends it as is.
+   */
   updateSession(
     ref: SessionRef,
     patch: SessionPatch,
-    opts?: { tx?: Tx; runValidators?: boolean; timestamps?: boolean },
+    opts?: {
+      tx?: Tx;
+      runValidators?: boolean;
+      timestamps?: boolean;
+      json?: boolean;
+    },
   ): Promise<ChatSessionDto | null>;
   /** A turn's terminal write on its live session, under an edition's condition when given; false when nothing matched. */
   patchTurnSession(

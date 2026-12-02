@@ -5,6 +5,7 @@
  *   PG_TEST_BINS=… PG_TEST_PGBOUNCER=… PG_TEST_MIGRATE_PYTHON=… npm run test:pg-stores
  */
 import 'reflect-metadata';
+import { expect } from 'chai';
 import { PgConversationRepository } from '../../src/libs/repositories/conversation/pg';
 import { PgSemanticSearchRepository } from '../../src/libs/repositories/semantic-search/pg';
 import { describeConversationContract } from './contract/conversation.contract';
@@ -61,6 +62,63 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
           );
           return () => registerEditionCompilers('postgres', undefined);
         },
+      });
+    });
+
+    describe('a discarded chat', () => {
+      it('is locked before its messages: a write that holds the chat first is never kept waiting by its messages', async () => {
+        const org = newId(), user = newId();
+        const s = await conversations.openSession(
+          { orgId: org, userId: user, initiator: user, title: 'chat', lastActivityAt: Date.now(), status: 'Complete', sessionType: 'chat' },
+          { messageType: 'user_query', content: 'q' },
+        );
+        await stack.admin(async (c) => {
+          await c.query('BEGIN');
+          let discard: Promise<unknown> | undefined;
+          try {
+            // what a write that takes the chat's stamp holds before it writes a message
+            await c.query('SELECT id FROM conversation.chat_sessions WHERE org_id = $1 AND id = $2 FOR UPDATE', [org, s._id]);
+            discard = conversations.discardSession(s._id, org);
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            // the discard waits on the chat, so it holds none of its messages yet
+            const { rowCount } = await c.query(
+              'SELECT id FROM conversation.chat_messages WHERE org_id = $1 AND session_id = $2 FOR UPDATE NOWAIT',
+              [org, s._id],
+            );
+            expect(rowCount).to.equal(1);
+            await c.query('COMMIT');
+          } catch (e) {
+            await c.query('ROLLBACK');
+            await discard?.catch(() => undefined);
+            throw e;
+          }
+          expect(await discard).to.deep.equal({ sessions: 1, messages: 1 });
+        });
+      });
+    });
+
+    describe("an edition's conditions", () => {
+      it('are grouped where they join the base conditions, so an OR of their own cannot reach past them', async () => {
+        const org = newId(), user = newId();
+        const first = { messageType: 'user_query' as const, content: 'q' };
+        const session = { orgId: org, userId: user, initiator: user, title: 'chat', lastActivityAt: Date.now(), status: 'Complete', sessionType: 'chat' as const };
+        const gone = await conversations.openSession(session, first);
+        const other = await conversations.openSession(session, first);
+        await conversations.insertRows(other._id, org, [{ messageType: 'user_query', content: 'more' } as never]);
+        await conversations.updateSession({ id: gone._id, orgId: org }, { set: { isDeleted: true, deletedBy: user } });
+        const refused = (): never => {
+          throw new Error('not compiled here');
+        };
+        const either: PgFragment = () => 'FALSE OR TRUE';
+        registerEditionCompilers<PgFragment>('postgres', {
+          readScope: refused, kind: refused, archivedState: refused, condition: () => either, rowCondition: () => either,
+        });
+        try {
+          expect(await conversations.findSession({ id: gone._id, orgId: org, condition: { edition: {} } })).to.equal(null);
+          expect(await conversations.countLiveRowsIn(gone._id, { orgId: org, edition: {} })).to.equal(1);
+        } finally {
+          registerEditionCompilers('postgres', undefined);
+        }
       });
     });
 

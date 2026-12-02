@@ -29,7 +29,7 @@ const oneOf = (v: unknown, values: readonly string[]): boolean =>
 const isDateLike = (v: unknown): boolean =>
   v === undefined ||
   v === null ||
-  v instanceof Date ||
+  (v instanceof Date && !Number.isNaN(v.getTime())) ||
   ((typeof v === 'string' || typeof v === 'number') &&
     !Number.isNaN(new Date(v).getTime()));
 
@@ -48,5 +48,8 @@ export function invalidNotificationPaths(row: NewNotification): string[] {
   )
     out.push('deletedBy');
   if (!isDateLike(row.visibleAt)) out.push('visibleAt');
+  // a row may name its own id (the store then keeps it); one that is not an id would be stored under a new one
+  if (row._id !== undefined && row._id !== null && !isId(row._id))
+    out.push('_id');
   return out;
 }

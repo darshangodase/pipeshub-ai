@@ -23,7 +23,7 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
     this.timeout(120_000);
     let stack: PgStack;
     const ledger = new OrgLedger();
-    const repo = scoped(new PgConversationRepository(), ledger, { insertRows: 1, listMessageLabels: 0 });
+    const repo = scoped(new PgConversationRepository(), ledger, { insertRows: 1, listMessageLabels: 0, transferOwners: 0 });
     const projects = scoped(new PgProjectRepository(), ledger, { create: 0 });
     before(async () => {
       stack = await startPgStack(bin);
@@ -99,6 +99,25 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
       row = (await repo.findById(ref.id)) as unknown as Record<string, unknown>;
       expect(row.list).to.deep.equal(['b']);
       expect(row.nested).to.deep.equal({});
+    });
+
+    it('a patch of many list adds applies each of them, and a take from a list that is not there leaves it out', async () => {
+      const org = newId();
+      const made = await newSession(org, { nested: { l0: ['x'] } });
+      const ref = { id: made._id, orgId: org };
+      const adds: Record<string, unknown> = {};
+      for (let i = 0; i < 14; i += 1) adds[`nested.l${i}`] = 'x';
+      await repo.updateSession(ref, { addToSet: adds, inc: { count: 1, 'nested.n': 2 } });
+      let row = (await repo.findById(ref.id)) as unknown as Record<string, unknown>;
+      const nested = row.nested as Record<string, unknown>;
+      for (let i = 0; i < 14; i += 1) expect(nested[`l${i}`]).to.deep.equal(['x']);
+      expect(nested.n).to.equal(2);
+      expect(row.count).to.equal(1);
+      await repo.updateSession(ref, { pull: { 'nested.none': 'x', when: 'x', 'nested.l1': 'x' } });
+      row = (await repo.findById(ref.id)) as unknown as Record<string, unknown>;
+      expect(row.nested).to.not.have.property('none');
+      expect(row).to.not.have.property('when');
+      expect((row.nested as Record<string, unknown>).l1).to.deep.equal([]);
     });
 
     it('a field this store does not keep is still refused', async () => {
@@ -197,6 +216,26 @@ for (const bin of PG_BINS.length ? PG_BINS : ['none']) {
         const reader = newId();
         await repo.updateSession({ id: made._id, orgId: org }, { set: { sharedWith: [{ userId: reader, accessLevel: 'read' }] } });
         expect(seen).to.deep.equal([[{ userId: reader, accessLevel: 'read' }]]);
+      } finally {
+        registerShareRowsWriter(undefined);
+      }
+    });
+
+    it('a handover takes the new owner out of the share rows through the writer a build names', async () => {
+      const org = newId();
+      const made = await newSession(org);
+      const [reader, admin] = [newId(), newId()];
+      await repo.setSharing({ kind: 'chat' }, made._id, {
+        isShared: true,
+        sharedWith: [{ userId: reader, accessLevel: 'read' }, { userId: admin, accessLevel: 'write' }],
+      });
+      const seen: unknown[][] = [];
+      registerShareRowsWriter(async (_k, session, rows) => {
+        seen.push([session, ...rows.map((r) => (r as { userId: string }).userId)]);
+      });
+      try {
+        expect(await repo.transferOwners(org, [made._id], made.userId, admin)).to.equal(1);
+        expect(seen).to.deep.equal([[made._id, reader]]);
       } finally {
         registerShareRowsWriter(undefined);
       }

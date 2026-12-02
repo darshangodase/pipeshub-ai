@@ -13,6 +13,7 @@ import {
   draftCitation,
   insertCitation,
 } from '../../../src/libs/repositories/conversation/pg-citations';
+import { orderBy } from '../../../src/libs/repositories/conversation/pg-sql';
 import {
   editionCompilers,
   registerEditionCompilers,
@@ -123,6 +124,54 @@ describe('PostgreSQL conversation helpers', () => {
       expect(params[1]).to.match(/^[0-9a-f]{24}$/);
       expect(params[1]).to.not.equal(cid);
       expect(params[6]).to.equal(null);
+    });
+
+    it('refuses a named id that is not a valid id, rather than store the citation under a new one', async () => {
+      const { k, sent } = fakeUnit([[citationRow(cid)]]);
+      let error: unknown;
+      try {
+        await insertCitation(k, newCitation(), 'not-an-id');
+      } catch (e) {
+        error = e;
+      }
+      expect(error).to.be.instanceOf(Error);
+      expect((error as Error).message).to.equal('Invalid citation id');
+      expect(sent).to.have.length(0);
+    });
+
+    it('refuses a citation without a record id, rather than store the text "undefined"', async () => {
+      const { k, sent } = fakeUnit([[citationRow(cid)]]);
+      const raw = newCitation();
+      delete (raw.metadata as { recordId?: unknown }).recordId;
+      let error: unknown;
+      try {
+        await insertCitation(k, raw, cid);
+      } catch (e) {
+        error = e;
+      }
+      expect((error as Error | undefined)?.message).to.equal(
+        'A citation needs a record id',
+      );
+      expect(sent).to.have.length(0);
+    });
+  });
+
+  describe('list order', () => {
+    it('breaks ties by the first key it uses, not by a key it leaves out', () => {
+      expect(orderBy({ title: -1 }, 's.')).to.equal(
+        's.title DESC NULLS LAST, s.id DESC',
+      );
+      expect(orderBy({ ignored: 1, title: -1 }, 's.')).to.equal(
+        's.title DESC NULLS LAST, s.id DESC',
+      );
+      expect(orderBy({ ignored: 1 }, 's.')).to.equal('s.id DESC');
+    });
+
+    it('leaves out a key that is only a name every object has', () => {
+      expect(orderBy({ constructor: 1, title: 1 }, 's.')).to.equal(
+        's.title ASC NULLS FIRST, s.id ASC',
+      );
+      expect(orderBy({ toString: -1 }, '')).to.equal('id DESC');
     });
   });
 

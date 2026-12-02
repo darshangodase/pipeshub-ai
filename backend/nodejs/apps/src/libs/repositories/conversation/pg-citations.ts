@@ -3,6 +3,7 @@
  * and read back to populate the citation references of message rows.
  */
 import type { Tx as PgKernelTx } from '../../db';
+import { BadRequestError } from '../../errors/http.errors';
 import { newObjectId, oidOf, oidsOf } from '../pg-util';
 import { stripNul } from '../strip-nul';
 import { SQL } from './pg-sql';
@@ -55,9 +56,18 @@ export function draftCitation(raw: NewCitation): CitationDto {
   };
 }
 
+/** A record id as the document schema casts it to text (a number or a flag as its text); none when it cannot. */
+const recordIdOf = (v: unknown): string | undefined => {
+  if (typeof v === 'string') return v === '' ? undefined : v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  return undefined;
+};
+
 /**
  * One citation row, in the org the unit runs as (the `orgId` inside its metadata is data from the answering service
- * and is kept as given), under `id` when the answer already names it by one.
+ * and is kept as given), under `id` when the answer already names it by one. A citation without a record id, or with
+ * a named id that is not a valid id, is refused, as the document schema refuses it: the answer that names the id
+ * could not find a row stored under another one.
  */
 export async function insertCitation(
   k: PgKernelTx,
@@ -66,17 +76,23 @@ export async function insertCitation(
 ): Promise<CitationDto> {
   const c = stripNul(raw, 'conversation', 'citation');
   const metadata = storedCitationMetadata(c);
+  const named = id !== undefined ? oidOf(id) : undefined;
+  if (id !== undefined && named === undefined)
+    throw new BadRequestError('Invalid citation id');
+  const recordId = recordIdOf(metadata.recordId);
+  if (recordId === undefined)
+    throw new BadRequestError('A citation needs a record id');
   const { rows } = await k.query<CitationSqlRow>(
     SQL(`/* pipeshub:conversation.create_citation */ INSERT INTO conversation.citations AS c
       (org_id, id, content, chunk_index, citation_type, record_id, record_name, metadata, created_at, updated_at)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $9) RETURNING @{C}`),
     [
       k.orgId,
-      (id !== undefined ? oidOf(id) : undefined) ?? newObjectId(),
+      named ?? newObjectId(),
       c.content,
       c.chunkIndex,
       c.citationType,
-      String(metadata.recordId),
+      recordId,
       typeof metadata.recordName === 'string' ? metadata.recordName : null,
       JSON.stringify(metadata),
       new Date(),

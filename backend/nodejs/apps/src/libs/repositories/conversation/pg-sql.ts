@@ -29,7 +29,10 @@ export const IS_MEMBER = `EXISTS (SELECT 1 FROM conversation.session_members w
   WHERE w.org_id = $1 AND w.session_id = s.id AND w.user_id = $5::text)`;
 /** The owner. A member a chat is shared with can read it but not continue, cancel or regenerate it. */
 export const OWNER = `s.user_id = $5::text`;
-/** Who may delete or archive a chat: the person who started it, or a member it was shared with for writing. */
+/**
+ * Who may delete or archive a chat: only its owner, and only when the owner started it or is also a member with write
+ * access. A member who is not the owner never qualifies.
+ */
 export const INITIATOR_OR_WRITER = `(s.user_id = $5::text AND (s.initiator = $5::text OR ${IS_WRITER}))`;
 /** An agent chat for the owner, or for a member it is shared with (at write level when asked); an archived chat is not shared on. */
 export const AGENT_READ = `(s.user_id = $5::text OR (s.is_shared AND NOT s.is_archived AND ${IS_MEMBER}))`;
@@ -56,18 +59,23 @@ export const SORT_COLUMNS: Record<string, string> = {
   _id: 'id',
 };
 
-/** Ties follow the first sort key's direction (descending when there is none): equal timestamps keep creation order. */
-const tieDirection = (sort: Record<string, 1 | -1>): 'ASC' | 'DESC' =>
-  Object.values(sort)[0] === 1 ? 'ASC' : 'DESC';
+/**
+ * Ties follow the first sort key's direction (descending when there is none): equal timestamps keep creation order.
+ * Only the keys the order uses count, so a key it leaves out cannot turn the ties around.
+ */
+const tieDirection = (used: ReadonlyArray<[string, 1 | -1]>): 'ASC' | 'DESC' =>
+  used[0]?.[1] === 1 ? 'ASC' : 'DESC';
 
 /** The document store's order: missing values first when ascending, last when descending; the id breaks ties. */
 export function orderBy(sort: Record<string, 1 | -1>, alias: string): string {
-  const parts = Object.entries(sort)
-    .filter(([key]) => SORT_COLUMNS[key])
-    .map(
-      ([key, dir]) =>
-        `${alias}${SORT_COLUMNS[key]} ${dir === 1 ? 'ASC NULLS FIRST' : 'DESC NULLS LAST'}`,
-    );
-  if (!('_id' in sort)) parts.push(`${alias}id ${tieDirection(sort)}`);
+  // only the map's own keys: a name such as `constructor` is not a column
+  const used = Object.entries(sort).filter(([key]) =>
+    Object.hasOwn(SORT_COLUMNS, key),
+  );
+  const parts = used.map(
+    ([key, dir]) =>
+      `${alias}${SORT_COLUMNS[key]} ${dir === 1 ? 'ASC NULLS FIRST' : 'DESC NULLS LAST'}`,
+  );
+  if (!('_id' in sort)) parts.push(`${alias}id ${tieDirection(used)}`);
   return parts.join(', ');
 }

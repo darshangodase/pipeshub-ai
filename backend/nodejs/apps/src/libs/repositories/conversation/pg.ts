@@ -757,7 +757,12 @@ export class PgConversationRepository
   updateSession(
     ref: SessionRef,
     patch: SessionPatch,
-    opts?: { tx?: Tx; runValidators?: boolean; timestamps?: boolean },
+    opts?: {
+      tx?: Tx;
+      runValidators?: boolean;
+      timestamps?: boolean;
+      json?: boolean;
+    },
   ): Promise<ChatSessionDto | null> {
     return scopedReads.updateSession(ref, patch, opts);
   }
@@ -1757,6 +1762,12 @@ export class PgConversationRepository
     if (!oid) return { sessions: 0, messages: 0 };
     return inUnit(tx, { write: true }, async (k) => {
       assertOrg(k, orgId);
+      // The session first, then its messages: a write that takes the chat's stamp locks the session before it writes a
+      // message, so taking them in the other order could deadlock with it.
+      await k.query(
+        '/* pipeshub:conversation.discard_session_lock */ SELECT s.id FROM conversation.chat_sessions s WHERE s.org_id = $1 AND s.id = $2::text FOR UPDATE',
+        [k.orgId, oid],
+      );
       const messages = await k.query(
         '/* pipeshub:conversation.discard_session_messages */ DELETE FROM conversation.chat_messages WHERE org_id = $1 AND session_id = $2::text',
         [k.orgId, oid],
@@ -2287,7 +2298,12 @@ export class PgConversationRepository
     orgId: string,
     closures: AnswerClosureDoc[],
   ): Promise<void> {
-    const mine = closures.filter((c) => c.orgId === orgId);
+    // One entry per key, the last one named wins: a statement cannot write the same row twice.
+    const mine = [
+      ...new Map(
+        closures.filter((c) => c.orgId === orgId).map((c) => [c._id, c]),
+      ).values(),
+    ];
     if (mine.length === 0 || !oidOf(orgId)) return;
     await inUnit(undefined, { write: true }, async (k) => {
       assertOrg(k, orgId);
@@ -3108,7 +3124,7 @@ export class PgConversationRepository
       assertOrg(k, orgId);
       const { rows } = await k.query<{ id: string; shared: boolean }>(
         `/* pipeshub:conversation.owned_for_handover */ SELECT s.id, s.is_shared AND EXISTS (
-             SELECT 1 FROM conversation.chat_session_members m WHERE m.org_id = s.org_id AND m.session_id = s.id) AS shared
+             SELECT 1 FROM conversation.session_members m WHERE m.org_id = s.org_id AND m.session_id = s.id) AS shared
            FROM conversation.chat_sessions s
           WHERE s.org_id = $1 AND s.user_id = $2::text AND NOT s.is_deleted ORDER BY s.id`,
         [k.orgId, user],
@@ -3139,11 +3155,23 @@ export class PgConversationRepository
         [k.orgId, want, to, new Date(), from],
       );
       if (rows.length === 0) return 0;
-      await k.query(
-        `/* pipeshub:conversation.transfer_owners_unshare */ DELETE FROM conversation.chat_session_members
-          WHERE org_id = $1 AND session_id = ANY($2::text[]) AND user_id = $3::text`,
+      // The new owner is no longer a member: written through the build's share rows writer, as any share change is.
+      const { rows: shared } = await k.query<{
+        id: string;
+        shared_with: Array<{ userId?: unknown }>;
+      }>(
+        `/* pipeshub:conversation.transfer_owners_members */ SELECT s.id, conversation.share_rows(s.org_id, s.id) AS shared_with
+           FROM conversation.chat_sessions s
+          WHERE s.org_id = $1 AND s.id = ANY($2::text[]) AND EXISTS (SELECT 1 FROM conversation.session_members w
+            WHERE w.org_id = $1 AND w.session_id = s.id AND w.user_id = $3::text)`,
         [k.orgId, rows.map((r) => r.id), to],
       );
+      for (const r of shared)
+        await writeShareRows(
+          k,
+          r.id,
+          r.shared_with.filter((m) => String(m.userId) !== to),
+        );
       return rows.length;
     });
   }

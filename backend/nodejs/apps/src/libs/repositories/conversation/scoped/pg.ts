@@ -125,8 +125,9 @@ export function archivedSql(state: ArchivedState, p: Params): string {
     : compilers().archivedState(state.edition)(p);
 }
 
+/** An edition's condition, grouped: it joins other conditions with AND, and may hold an OR of its own. */
 const conditionSql = (c: SessionCondition, p: Params): string =>
-  compilers().condition(c.edition)(p);
+  `(${compilers().condition(c.edition)(p)})`;
 
 export function stateSql(
   state: SessionListState | undefined,
@@ -139,7 +140,7 @@ export function stateSql(
   else if (state.archived !== undefined)
     out.push(archivedSql(state.archived, p));
   if (state.plainChatsOnly) out.push("s.session_type = 'chat'");
-  // This store keeps no Compare models branch (it creates none), so every row is a listed one.
+  // This store keeps no Compare models branch (it creates none, and the migration copies none), so every row is a listed one.
   if (state.id !== undefined) out.push(`s.id = ${idParam(p, state.id)}::text`);
   if (state.status !== undefined) out.push(`s.status = ${p.add(state.status)}`);
   return out;
@@ -225,6 +226,86 @@ const namesInternals = (fields: SessionFields | undefined): boolean =>
     INTERNAL_FIELDS.includes(f),
   );
 
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null &&
+  typeof v === 'object' &&
+  !Array.isArray(v) &&
+  !(v instanceof Date) &&
+  !(v instanceof Map);
+
+/** An object or a map (a field the document schema keeps as a map, such as `metadata`). */
+const isNested = (
+  v: unknown,
+): v is Record<string, unknown> | Map<string, unknown> =>
+  isObject(v) || v instanceof Map;
+
+const entryOf = (
+  v: Record<string, unknown> | Map<string, unknown>,
+  k: string,
+): unknown => (v instanceof Map ? v.get(k) : v[k]);
+
+/** `{ [k]: inner }`, in the form of `like`: a map stays a map. */
+const nestedLike = (
+  like: Record<string, unknown> | Map<string, unknown>,
+  k: string,
+  inner: unknown,
+): Record<string, unknown> | Map<string, unknown> =>
+  like instanceof Map ? new Map([[k, inner]]) : { [k]: inner };
+
+/**
+ * The part of `v` at the dotted path `steps`, inside the objects that lead to it (as the document store projects an
+ * embedded field: in a list, each object keeps only that part and anything else in the list goes); undefined when
+ * there is none.
+ */
+function pickPath(v: unknown, steps: readonly string[]): unknown {
+  if (steps.length === 0) return v;
+  if (Array.isArray(v))
+    return (v as unknown[])
+      .filter(isNested)
+      .map((x) => pickPath(x, steps) ?? {});
+  if (!isNested(v)) return undefined;
+  const [step, ...rest] = steps as [string, ...string[]];
+  const inner = pickPath(entryOf(v, step), rest);
+  return inner === undefined ? undefined : nestedLike(v, step, inner);
+}
+
+/** `into` with the entries of `part` merged in, one level after another. */
+function mergeInto(
+  into: Record<string, unknown> | Map<string, unknown>,
+  part: Record<string, unknown> | Map<string, unknown>,
+): void {
+  const entries =
+    part instanceof Map ? Array.from(part.entries()) : Object.entries(part);
+  for (const [k, v] of entries) {
+    const had = entryOf(into, k);
+    if (isNested(had) && isNested(v)) mergeInto(had, v);
+    else if (into instanceof Map) into.set(k, v);
+    else into[k] = v;
+  }
+}
+
+/** `v` without the dotted path `steps` (in a list, from each object in it); `v` itself is not changed. */
+function withoutPath(v: unknown, steps: readonly string[]): unknown {
+  if (Array.isArray(v))
+    return (v as unknown[]).map((x) =>
+      isNested(x) ? withoutPath(x, steps) : x,
+    );
+  if (!isNested(v)) return v;
+  const [step, ...rest] = steps as [string, ...string[]];
+  const had = entryOf(v, step);
+  if (had === undefined) return v;
+  if (v instanceof Map) {
+    const out = new Map(v);
+    if (rest.length === 0) out.delete(step);
+    else out.set(step, withoutPath(had, rest));
+    return out;
+  }
+  const { [step]: _left, ...others } = v;
+  return rest.length === 0
+    ? others
+    : { ...others, [step]: withoutPath(had, rest) };
+}
+
 /** A session as a read with `fields` returns it: those named (and the id), all but those, or all and the hidden ones named. */
 export function sessionRead(
   row: SessionRow,
@@ -246,19 +327,30 @@ export function sessionRead(
   if ('include' in fields) {
     const out: Record<string, unknown> = { _id: full._id };
     for (const f of fields.include) {
-      const top = f.split('.')[0] as string;
-      if (full[top] !== undefined) out[top] = full[top];
+      const [top, ...rest] = f.split('.') as [string, ...string[]];
+      if (full[top] === undefined) continue;
+      // a dotted path keeps only that part of the field, as the document store projects it
+      const part = rest.length > 0 ? pickPath(full[top], rest) : full[top];
+      if (part === undefined) continue;
+      const had = out[top];
+      if (isNested(had) && isNested(part)) mergeInto(had, part);
+      else out[top] = part;
     }
     return out;
   }
   const dropped = new Set(
     'alsoHidden' in fields
       ? INTERNAL_FIELDS.filter((f) => !fields.alsoHidden.includes(f))
-      : fields.exclude,
+      : fields.exclude.filter((f) => !f.includes('.')),
   );
-  return Object.fromEntries(
+  let out: Record<string, unknown> = Object.fromEntries(
     Object.entries(full).filter(([key]) => !dropped.has(key)),
   );
+  if ('exclude' in fields)
+    for (const f of fields.exclude)
+      if (f.includes('.'))
+        out = withoutPath(out, f.split('.')) as Record<string, unknown>;
+  return out;
 }
 
 const rowsOf = (
@@ -379,16 +471,16 @@ export function contentMatchCandidates(q: {
   answersChecked: number;
 }): Promise<ContentMatchCandidates | null> {
   const owner = oidOf(q.ownerId);
-  if (!owner) return Promise.resolve(null);
+  // A search within no list at all finds nothing; with no `within`, it searches every chat of the owner.
+  if (!owner || q.within?.length === 0) return Promise.resolve(null);
   return inUnit(undefined, { write: false }, async (k) => {
     assertOrg(k, q.orgId);
     const p = new Params();
     p.add(k.orgId);
     p.add(owner);
-    const within =
-      q.within && q.within.length > 0
-        ? `(${q.within.map((sel) => selectionSql(sel, p)).join(' OR ')})`
-        : 'TRUE';
+    const within = q.within
+      ? `(${q.within.map((sel) => selectionSql(sel, p)).join(' OR ')})`
+      : 'TRUE';
     const own = (
       await k.query<{ id: string }>(
         fill(OWN_IN, { WITHIN: within, LIM: p.add(limitOf(q.limit)) }),
@@ -735,7 +827,13 @@ export async function updateRef(
 export function updateSession(
   ref: SessionRef,
   patch: SessionPatch,
-  opts: { tx?: Tx; runValidators?: boolean; timestamps?: boolean } = {},
+  // `json` changes nothing here: PostgreSQL rows are already plain.
+  opts: {
+    tx?: Tx;
+    runValidators?: boolean;
+    timestamps?: boolean;
+    json?: boolean;
+  } = {},
 ): Promise<ChatSessionDto | null> {
   if (!oidOf(ref.id)) return Promise.resolve(null);
   return inUnit(opts.tx, { write: true }, (k) =>
