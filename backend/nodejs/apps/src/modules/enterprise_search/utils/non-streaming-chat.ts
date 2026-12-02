@@ -257,7 +257,9 @@ export const completeTurn = async (
 
   try {
     const data = response.data;
-    const save = (tx: Tx | undefined) =>
+    const save = (
+      tx: Tx | undefined,
+    ): ReturnType<typeof saveCompleteConversation> =>
       saveCompleteConversation(
         conversation,
         data,

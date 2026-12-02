@@ -38,7 +38,7 @@ describe('the earlier tool results a turn is given', () => {
     const asker = String(new Types.ObjectId())
     const stamped = stampTurnRow(row, { requestedBy: asker, earlierResults: true })
     expect(stamped).to.include({ earlierResults: true })
-    expect(String(stamped.requestedBy)).to.equal(String(asker))
+    expect(String(stamped.requestedBy)).to.equal(asker)
     expect(stampTurnRow(row, { requestedBy: asker })).to.not.have.property('earlierResults')
   })
 })
