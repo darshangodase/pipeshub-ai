@@ -171,6 +171,9 @@ export const chatSessions: CollectionMapping = {
     { col: 'project_visible_at', path: 'projectVisibleAt', type: 'date' },
     { col: 'failed_run_by', path: 'failedRunBy', type: 'oid' },
     { col: 'rev', path: 'rev', type: 'int', readAbsentAs: 0 },
+    // the chat lifecycle's dates of a delete (conversation_0007)
+    { col: 'deleted_at', path: 'deletedAt', type: 'bigint' },
+    { col: 'access_revoked_at', path: 'accessRevokedAt', type: 'bigint' },
     { col: 'created_at', path: 'createdAt', type: 'date' },
     { col: 'updated_at', path: 'updatedAt', type: 'date' },
   ],

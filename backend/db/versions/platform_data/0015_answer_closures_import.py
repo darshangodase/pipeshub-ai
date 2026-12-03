@@ -2,12 +2,12 @@
 from alembic import op
 from db.lib.run_sql import run_sql
 
-revision = "platform_data_0013"
-down_revision = "platform_data_0012"
+revision = "platform_data_0015"
+down_revision = "platform_data_0014"
 branch_labels = None
-# As platform_data_0002 and 0003 for the tables they name: the table is conversation_0007's, so the conversation branch depends on
+# As platform_data_0002 and 0003 for the tables they name: the table is conversation_0009's, so the conversation branch depends on
 # nothing of this one, and a downgrade of every branch takes this revision down before the table's.
-depends_on = ("conversation_0007",)
+depends_on = ("conversation_0009",)
 older_code_compatible = ("adds the import role's policy and privileges on one table and the change-log trigger on it; no table, column or "
                          "function changes, and no application role changes")
 

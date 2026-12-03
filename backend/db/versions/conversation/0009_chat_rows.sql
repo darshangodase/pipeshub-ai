@@ -42,5 +42,5 @@ CREATE TABLE conversation.answer_closures (
 );
 CREATE INDEX answer_closures_by_session ON conversation.answer_closures (org_id, session_id);
 SELECT kernel.apply_rls('conversation.answer_closures', 'org', p_jobs => true);
--- The copy of an existing install (docstore-migrate) writes it with the import login: platform_data_0013 grants that.
+-- The copy of an existing install (docstore-migrate) writes it with the import login: platform_data_0015 grants that.
 GRANT SELECT, INSERT, UPDATE, DELETE ON conversation.answer_closures TO pipeshub_node, pipeshub_jobs;

@@ -2,8 +2,8 @@
 from alembic import op
 from db.lib.run_sql import run_sql
 
-revision = "conversation_0008"
-down_revision = "conversation_0007"
+revision = "conversation_0010"
+down_revision = "conversation_0009"
 branch_labels = None
 depends_on = None
 older_code_compatible = ("adds a column with a constant default to two tables, which older code never names (its inserts take "

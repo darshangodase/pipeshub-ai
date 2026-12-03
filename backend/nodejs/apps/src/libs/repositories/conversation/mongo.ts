@@ -37,6 +37,7 @@ import { MESSAGE_LABEL_FIELDS } from './message-label-fields';
 import * as answerShares from './answer-shares/mongo';
 import * as scopedReads from './scoped/mongo';
 import * as rowWriter from './row-writer/mongo';
+import { unusedCitationIds } from './citations';
 import type {
   AgentArchiveGroup,
   AnswerClosureDoc,
@@ -84,6 +85,10 @@ import type {
   RowWhere,
   StoredRows,
   TurnSessionPatch,
+  DeletedSessionCursor,
+  DeletedSessionDto,
+  UndatedDeletedSession,
+  SessionAttachmentRef,
 } from './types';
 import { MAX_ANSWER_LOOKUP, SessionExistsError } from './types';
 

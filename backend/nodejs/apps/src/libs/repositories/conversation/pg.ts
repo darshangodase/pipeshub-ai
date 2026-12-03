@@ -100,11 +100,16 @@ import type {
   ShareRequestDto,
   StoredRows,
   TurnSessionPatch,
+  DeletedSessionCursor,
+  DeletedSessionDto,
+  UndatedDeletedSession,
+  SessionAttachmentRef,
 } from './types';
 import { MAX_ANSWER_LOOKUP, SessionExistsError } from './types';
 import type { Importable, ImportStats, NeutralDoc } from '../import';
 import { importConversationDocs } from './pg-import';
 import { decodeExt, extensionFields, extOfNewRow } from '../extension-fields';
+import { unusedCitationIds } from './citations';
 import { kernelTx } from '../pg';
 import {
   AGENT_READ,
@@ -591,7 +596,7 @@ const closureDocOf = (r: ClosureSqlRow, orgId: string): AnswerClosureDoc => ({
 });
 
 const MESSAGE_POSITION = SQL(
-  '/* pipeshub:conversation.message_position */ SELECT @{L} FROM conversation.chat_messages m WHERE m.org_id = $1 AND m.id = $2::text FOR UPDATE',
+  '/* pipeshub:conversation.message_position */ SELECT @{L}, m.citations FROM conversation.chat_messages m WHERE m.org_id = $1 AND m.id = $2::text FOR UPDATE',
   { L: rowWriter.LABEL_COLS },
 );
 const INSERT_MESSAGE = SQL(
@@ -1763,11 +1768,15 @@ export class PgConversationRepository
     return inUnit(tx, { write: true }, async (k) => {
       assertOrg(k, orgId);
       // The session first, then its messages: a write that takes the chat's stamp locks the session before it writes a
-      // message, so taking them in the other order could deadlock with it.
-      await k.query(
-        '/* pipeshub:conversation.discard_session_lock */ SELECT s.id FROM conversation.chat_sessions s WHERE s.org_id = $1 AND s.id = $2::text FOR UPDATE',
+      // message, so taking them in the other order could deadlock with it. A purge (`onlyDeleted`) takes only a deleted one.
+      const held = await k.query(
+        opts.onlyDeleted
+          ? '/* pipeshub:conversation.discard_session_deleted */ SELECT 1 FROM conversation.chat_sessions WHERE org_id = $1 AND id = $2::text AND is_deleted FOR UPDATE'
+          : '/* pipeshub:conversation.discard_session_lock */ SELECT s.id FROM conversation.chat_sessions s WHERE s.org_id = $1 AND s.id = $2::text FOR UPDATE',
         [k.orgId, oid],
       );
+      if (opts.onlyDeleted && !held.rows.length)
+        return { sessions: 0, messages: 0 };
       // Its answers' closures before its messages. A closure saved or imported without a chat id is found by its
       // answer's row, so it must go while those rows still exist.
       await k.query(
@@ -1780,10 +1789,11 @@ export class PgConversationRepository
           WHERE c.org_id = $1 AND c.session_id IS NULL AND m.org_id = $1 AND m.session_id = $2::text AND c.row_id = m.id`,
         [k.orgId, oid],
       );
-      const messages = await k.query(
-        '/* pipeshub:conversation.discard_session_messages */ DELETE FROM conversation.chat_messages WHERE org_id = $1 AND session_id = $2::text',
+      const messages = await k.query<Pick<MessageSqlRow, 'citations'>>(
+        '/* pipeshub:conversation.discard_session_messages */ DELETE FROM conversation.chat_messages WHERE org_id = $1 AND session_id = $2::text RETURNING citations',
         [k.orgId, oid],
       );
+      await this.dropCitations(k, citationIdsOf(messages.rows));
       // Members follow the session (the foreign key cascades).
       const sessions = await k.query(
         '/* pipeshub:conversation.discard_session */ DELETE FROM conversation.chat_sessions WHERE org_id = $1 AND id = $2::text',
@@ -2163,11 +2173,11 @@ export class PgConversationRepository
     return inUnit(tx, { write: true }, async (k) => {
       assertOrg(k, orgId);
       // Locked and read with its label (and its share, which the archive keeps with the version it was given for): the
-      // label of the version being replaced is archived in the same statement.
-      const found = await k.query<rowWriter.LabelSqlRow>(MESSAGE_POSITION, [
-        k.orgId,
-        oid,
-      ]);
+      // label of the version being replaced is archived in the same statement. Its citations too: those the new
+      // content no longer names go once no message names them.
+      const found = await k.query<
+        rowWriter.LabelSqlRow & { citations: MessageSqlRow['citations'] }
+      >(MESSAGE_POSITION, [k.orgId, oid]);
       const current = found.rows[0];
       if (!current) return null;
       const archive = replacedLabelHistory(rowWriter.labelFieldsOf(current));
@@ -2184,6 +2194,11 @@ export class PgConversationRepository
           new Date(),
         ),
       ]);
+      const keep = new Set(citationIdsOf(rows));
+      await this.dropCitations(
+        k,
+        citationIdsOf(found.rows).filter((id) => !keep.has(id)),
+      );
       return rows[0] ? messageDto(rows[0], k.orgId).dto : null;
     });
   }

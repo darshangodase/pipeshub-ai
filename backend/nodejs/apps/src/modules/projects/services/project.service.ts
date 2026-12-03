@@ -513,6 +513,41 @@ export class ProjectService {
     });
     await bumpAclVersions('chat', chatIds);
     await bumpAclVersions('project', [project._id]);
+    return marked;
+  }
+
+  /**
+   * One page of the organisation's projects deleted within the window, removed for good. Their chats are soft-deleted
+   * again first (the delete did it; this catches one written since), so the chat purge takes them after its own grace
+   * window. A dry run only counts. Projects deleted before deletes recorded their time are never purged undated: only a
+   * live run that takes them (`deletedSince` null) dates them now, so they go one grace window after that.
+   */
+  static async purgeDeleted(
+    orgId: string,
+    window: {
+      deletedBefore: Date;
+      deletedSince: Date | null;
+      limit: number;
+      dryRun: boolean;
+    },
+  ): Promise<{ found: number; purged: number; more: boolean }> {
+    if (window.deletedSince === null && !window.dryRun)
+      await getProjectRepository().dateUndatedDeletes(orgId, new Date());
+    const ids = await getProjectRepository().listPurgeable(
+      orgId,
+      window.deletedBefore,
+      window.deletedSince,
+      window.limit,
+    );
+    if (window.dryRun) {
+      return { found: ids.length, purged: 0, more: false };
+    }
+    let purged = 0;
+    for (const id of ids) {
+      await getConversationRepository().softDeleteByProject(orgId, id, null);
+      if (await getProjectRepository().purge(orgId, id)) purged += 1;
+    }
+    return { found: ids.length, purged, more: ids.length === window.limit };
   }
 
   /** Assembled once per AI call site by `applyProjectScope`. Returns undefined fields rather than throwing on an empty project. */

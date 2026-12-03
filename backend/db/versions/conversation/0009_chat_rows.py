@@ -2,10 +2,10 @@
 from alembic import op
 from db.lib.run_sql import run_sql
 
-revision = "conversation_0007"
-down_revision = "conversation_0006"
+revision = "conversation_0009"
+down_revision = "conversation_0008"
 branch_labels = None
-# The new table's import access and change-log trigger come with platform_data_0013, which depends on this revision (as
+# The new table's import access and change-log trigger come with platform_data_0015, which depends on this revision (as
 # platform_data_0002 and 0003 do for the tables they name), so this branch depends on nothing of platform_data's.
 depends_on = None
 older_code_compatible = ("adds nullable columns and one with a constant default, and a table older code never names; its inserts and "

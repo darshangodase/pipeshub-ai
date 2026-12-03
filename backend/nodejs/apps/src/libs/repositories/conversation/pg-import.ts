@@ -106,6 +106,9 @@ export function sessionRow(d: NeutralDoc): Row | null {
     project_visible_at: d.projectVisibleAt ?? null,
     failed_run_by: idText(d.failedRunBy),
     rev: typeof d.rev === 'number' ? d.rev : 0,
+    deleted_at: typeof d.deletedAt === 'number' ? d.deletedAt : null,
+    access_revoked_at:
+      typeof d.accessRevokedAt === 'number' ? d.accessRevokedAt : null,
     version: typeof d.__v === 'number' ? d.__v : 0,
     nulls: nullsOf(d),
     ext: extOfCopy('session', d),

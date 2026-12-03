@@ -77,6 +77,7 @@ export interface ContentProjects {
   version: Generated<number>;
   created_at: Date;
   updated_at: Date;
+  deleted_at: Date | null;
   ext: Generated<unknown>;
 }
 
@@ -202,6 +203,8 @@ export interface ConversationChatSessions {
   coding_engine_pin: string | null;
   repository: unknown;
   harness_seen: unknown;
+  deleted_at: string | null;
+  access_revoked_at: string | null;
   rev: Generated<number>;
   failed_run_by: string | null;
   project_visible_at: Date | null;

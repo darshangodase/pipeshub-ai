@@ -693,6 +693,14 @@ export interface SessionAccessRow {
   agentKey?: string;
 }
 
+/** A deleted session written before deletes recorded `deletedAt` (epoch ms fields). */
+export interface UndatedDeletedSession {
+  orgId: string;
+  id: string;
+  lastActivityAt?: number;
+  updatedAt?: number;
+}
+
 export interface ConversationRepository {
   /** False when the store is not connected (unit tests); callers skip optional reads then. */
   isConnected(): boolean;
@@ -1082,6 +1090,32 @@ export interface ConversationRepository {
     userId: string,
     beforeDelete?: () => Promise<void>,
   ): Promise<ChatSessionDto | null>;
+  /**
+   * Soft-deletes every live session of an agent in the org, whoever started it. Returns how many changed. A null
+   * `deletedBy` (a background job) leaves the field as it was.
+   */
+  softDeleteByAgent(
+    orgId: string,
+    agentKey: string,
+    deletedBy: string | null,
+    tx?: Tx,
+  ): Promise<number>;
+  /** Soft-deletes every live session linked to a project, private ones of every member included. Returns how many changed. */
+  softDeleteByProject(
+    orgId: string,
+    projectId: string,
+    deletedBy: string | null,
+    tx?: Tx,
+  ): Promise<number>;
+  /**
+   * Soft-deletes every live session the person owns, dated `deletedAt` (epoch ms), so the chat purge takes them once that
+   * is past the grace window. Returns how many changed.
+   */
+  softDeleteByOwner(
+    orgId: string,
+    userId: string,
+    deletedAt: number,
+  ): Promise<number>;
   setProjectLink(
     scope: SessionScope,
     id: string,
