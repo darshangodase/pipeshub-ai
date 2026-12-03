@@ -50,7 +50,7 @@ export const ORG_TABLES: Readonly<Record<string, 'erase' | { keep: string }>> =
     ...erased('content', 'documents project_members projects prompts'),
     ...erased(
       'conversation',
-      'chat_messages chat_session_members chat_sessions citations semantic_search_members semantic_searches',
+      'answer_closures chat_messages chat_session_members chat_sessions citations semantic_search_members semantic_searches',
     ),
     ...erased(
       'harness',
@@ -87,6 +87,12 @@ export const ORG_TABLES: Readonly<Record<string, 'erase' | { keep: string }>> =
       'identity.org_slugs',
       {
         keep: 'global: only its two vetted claims write it and no service role reaches it; the slug stays with the tombstone',
+      },
+    ],
+    [
+      'conversation.session_members',
+      {
+        keep: 'a view over `chat_session_members`, which is erased: it holds no rows of its own (the erase lists tables only)',
       },
     ],
     [
