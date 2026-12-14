@@ -38,6 +38,7 @@ from app.sources.client.gitlab.gitlab import (
     GitLabResponse,
     RateLimitSignal,
     clear_rate_limit_signal,
+    peek_rate_limit_signal,
     take_rate_limit_signal,
 )
 from app.utils.credential_refresh_log import EVENT_CHECK_FAILED, log_refresh_failure
@@ -107,6 +108,11 @@ def is_rate_limited(response: object) -> bool:
     if status == _TOO_MANY:
         return True
     return status == HttpStatusCode.FORBIDDEN.value and _number(getattr(response, "retry_after", None)) is not None
+
+
+def _nearly_spent(remaining: float | None, reset_in: float | None) -> bool:
+    """An answer said the window has this few calls left, and when it resets."""
+    return remaining is not None and reset_in is not None and remaining <= _GITLAB_RATE_LIMIT_RESERVE
 
 
 def _with_signal(response: GitLabResponse, signal: RateLimitSignal | None) -> GitLabResponse:
@@ -231,7 +237,7 @@ class RuntimeHelper:
         )
 
     def _note_window(self, remaining: float | None, reset_in: float | None) -> None:
-        if remaining is None or reset_in is None or remaining > _GITLAB_RATE_LIMIT_RESERVE:
+        if not _nearly_spent(remaining, reset_in) or reset_in is None:
             return
         hold = min(reset_in + 1.0, _GITLAB_RATE_LIMIT_PACE_MAX_SECONDS)
         if self.held_for() < hold:
@@ -679,8 +685,8 @@ class RuntimeHelper:
         items: list[Any] = []
 
         def _drain(it: Any, n: int) -> tuple[list[Any], bool, Exception | None, RateLimitSignal | None]:
-            # The signal is the last page's, refused or not: a page that says the window is nearly spent
-            # holds the next one.
+            # A batch spans several pages, and each answer replaces the last one's signal. So a page that says
+            # the window is nearly spent ends the batch there: the caller holds before the next page is asked for.
             out: list[Any] = []
             clear_rate_limit_signal()
             for _ in range(n):
@@ -690,6 +696,9 @@ class RuntimeHelper:
                     return out, True, None, take_rate_limit_signal()
                 except Exception as e:
                     return out, True, e, take_rate_limit_signal()
+                seen = peek_rate_limit_signal()
+                if seen is not None and _nearly_spent(seen.remaining, seen.reset_in):
+                    return out, False, None, take_rate_limit_signal()
             return out, False, None, take_rate_limit_signal()
 
         waits = _RateLimitWaits(self, progress_label)

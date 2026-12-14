@@ -512,6 +512,45 @@ class TestRestCalls:
         assert fake_time.waits == [31.0]
         assert fetched_at == [1000.0, 1000.0, 1031.0, 1031.0]
 
+    async def test_a_page_mid_batch_that_says_the_window_is_nearly_spent_holds_the_next_page(
+        self, fake_time: FakeTime, in_sync_run: SyncRunStats,
+    ) -> None:
+        """One batch spans several pages (two items each here), and each answer replaces the last one's headers: the
+        page that says 3 calls are left must hold the next page even though a later page in the batch says plenty."""
+        c = make_mock_connector()
+        runtime = _runtime(c, fake_time)
+        page_fetched_at: dict[int, float] = {}
+
+        class Pages:
+            def __init__(self) -> None:
+                self.items = list(range(6))
+
+            def __iter__(self) -> Pages:
+                return self
+
+            def __next__(self) -> int:
+                if not self.items:
+                    raise StopIteration
+                item = self.items.pop(0)
+                if item % 2 == 0:
+                    page = item // 2 + 1
+                    page_fetched_at[page] = fake_time.now
+                    remaining = {2: "3"}.get(page, "1999")
+                    gitlab_client._REST_SIGNAL.value = read_rate_limit_headers(
+                        200, {"RateLimit-Remaining": remaining, "RateLimit-Reset": "1030"}, now=1000.0)
+                return item
+
+        runtime.ds_call = AsyncMock(return_value=GitLabResponse(success=True, data=Pages()))
+
+        try:
+            result = await runtime.paged_list(MagicMock(), progress_label="members", progress_every=100)
+        finally:
+            runtime.shutdown()
+
+        assert result.success is True and result.data == [0, 1, 2, 3, 4, 5]
+        assert fake_time.waits == [31.0]
+        assert page_fetched_at == {1: 1000.0, 2: 1000.0, 3: 1031.0}
+
 
 class TestReadingTheHeaders:
     def test_retry_after_wins(self) -> None:

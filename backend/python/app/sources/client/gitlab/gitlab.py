@@ -125,6 +125,11 @@ def clear_rate_limit_signal() -> None:
     _REST_SIGNAL.value = None
 
 
+def peek_rate_limit_signal() -> RateLimitSignal | None:
+    """The signal of the last REST answer this thread received since the last clear, left in place."""
+    return getattr(_REST_SIGNAL, "value", None)
+
+
 def take_rate_limit_signal() -> RateLimitSignal | None:
     """The signal of the last REST answer this thread received since the last clear, and clear it."""
     signal = getattr(_REST_SIGNAL, "value", None)
