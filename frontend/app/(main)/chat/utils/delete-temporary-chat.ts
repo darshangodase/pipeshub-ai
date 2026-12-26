@@ -31,6 +31,8 @@ export function deleteTemporaryChat(slotId: string): void {
   updateSlot(slotId, { temporaryChatDeleted: true, queue: [] });
   // The delete stops the answer to the last question; a regenerate's run is stored nowhere, so only this tab can.
   if (slot.regenerateMessageId) cancelStreamForSlot(slotId);
+  const queuedFor = slot.convId ?? slot.durableRun?.sessionId;
+  if (queuedFor) dropQueuedFor(queuedFor);
   // Without an id yet, the stream deletes the chat as soon as the server names it (`deleteIfClosed`).
   const sayDeleted = () => toast.info(i18n.t('chat.temporaryChatDeleted'));
   if (!slot.convId) {
@@ -38,6 +40,5 @@ export function deleteTemporaryChat(slotId: string): void {
     sayDeleted();
     return;
   }
-  dropQueuedFor(slot.convId);
   void purgeJustClosedChat(slot.convId).then((deleted) => deleted && sayDeleted());
 }

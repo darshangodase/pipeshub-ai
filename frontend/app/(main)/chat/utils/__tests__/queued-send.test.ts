@@ -70,6 +70,7 @@ const {
   requeueFirst,
   retryQueued,
   shouldQueueSend,
+  takeFirst,
 } = await import('../queued-send');
 const { useSendWhenFree } = await import('../../hooks/use-send-when-free');
 const { useGiveBack, useQueuedSendComposer } = await import('../../hooks/use-queued-send-composer');
@@ -304,23 +305,35 @@ describe('a question whose chat is not the open one by the time it may go', () =
     expect(heldSendsOf('conv-1').map((q) => q.query)).toEqual(['waits already', '/triage INC-1']);
   });
 
-  it('never comes back to a chat deleted or archived meanwhile; one written there later does', () => {
+  it('never comes back to a chat deleted or archived meanwhile; one written there after does, even in the same moment', () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
     const slotId = streamingChat();
     const written = queueForReturn(slotId, queuedItem({ query: 'before' }));
     const dropped = droppedForRoom();
-    now.mockReturnValue(2000);
     dropQueuedFor('conv-1');
     written();
     dropped();
     expect(heldSendsOf('conv-1')).toEqual([]);
 
-    now.mockReturnValue(3000);
     const again = streamingChat();
     written();
     queueForReturn(again, queuedItem({ query: 'after' }))();
     expect(queries(again)).toEqual(['after']);
     now.mockRestore();
+  });
+
+  it.each(['sent', 'removed'])('does not bring back a question %s just before, which the page has not told the tab yet', (how) => {
+    const slotId = streamingChat();
+    renderHook(() => useSendWhenFree(slotId));
+    act(() => void queueSend(slotId, { query: 'gone' }));
+    const waitThere = queueForReturn(slotId, queuedItem({ query: 'waits' }));
+    act(() => {
+      if (how === 'sent') takeFirst(slotId);
+      else removeQueued(slotId, queueOf(slot(slotId))[0].clientMessageId);
+      waitThere();
+    });
+    expect(queries(slotId)).toEqual(['waits']);
+    expect(heldSendsOf('conv-1').map((q) => q.query)).toEqual(['waits']);
   });
 
   it('is gone with the session it was written in: the next person in this tab never sends it', () => {

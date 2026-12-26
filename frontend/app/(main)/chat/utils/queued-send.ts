@@ -47,7 +47,12 @@ function queuedWithPair(slotId: string): number {
   return queueOf(slots[slotId]).length + (pair ? queueOf(slots[pair]).length : 0);
 }
 
-const setQueue = (slotId: string, queue: QueuedSend[]): void => useChatStore.getState().updateSlot(slotId, { queue });
+/** The tab's copy goes with it: read before the page has caught up, an older one would bring back what just went out. */
+function setQueue(slotId: string, queue: QueuedSend[]): void {
+  useChatStore.getState().updateSlot(slotId, { queue });
+  const convId = slotOf(slotId)?.convId;
+  if (convId) keepHeldSends(convId, queue);
+}
 
 /** Where a text given back goes: the open chat's box, which a paired slot shares, or the slot's own. */
 function boxSlotOf(slotId: string): string {
@@ -115,8 +120,8 @@ export function queueSend(slotId: string, message: QueuedMessage): boolean {
   return true;
 }
 
-/** When this tab last dropped what a chat had waiting: a message written there before that never comes back. */
-const droppedAt = new Map<string, number>();
+/** How often this tab dropped what a chat had waiting: a message written there before a drop never comes back. */
+const drops = new Map<string, number>();
 
 /**
  * For a message whose chat may not be the open one by the time it can go, where a send would go. Called as it is
@@ -127,14 +132,14 @@ export function queueForReturn(slotId: string, item: QueuedSend): (failed?: stri
   const { convId, durableRun } = slotOf(slotId) ?? {};
   const chatId = convId ?? durableRun?.sessionId;
   const sameSession = captureSession();
+  const dropsBefore = drops.get(chatId);
   return (failed) => {
-    if (!chatId || !sameSession() || droppedAt.get(chatId) >= item.queuedAt) return;
+    if (!chatId || !sameSession() || drops.get(chatId) !== dropsBefore) return;
     // Its slot may have been dropped to make room for other chats: the chat's new one takes it, or the tab's copy alone.
     const id = slotOf(slotId) ? slotId : useChatStore.getState().getSlotByConvId(chatId)?.slotId;
     const waiting = queueOf(slotOf(id));
     const queue = [...(waiting.length > 0 ? waiting : heldSendsOf(chatId)), failed ? { ...item, failed } : item];
     if (id) setQueue(id, queue);
-    // The chat page keeps the tab's copy, and it may not be the page in front.
     keepHeldSends(chatId, queue);
   };
 }
@@ -200,9 +205,6 @@ export function keepHeldQuestion({ slotId, question, attachments, mentionIds, tu
     queuedAt: Date.now(),
   });
   holdQueue(slotId);
-  // The chat page keeps the tab's copy, and it may not be the page in front.
-  const convId = slotOf(slotId)?.convId;
-  if (convId) keepHeldSends(convId, queueOf(slotOf(slotId)));
 }
 
 /** A question that did not go returns to the box: its text, and its files. */
@@ -239,7 +241,7 @@ export function dropQueuedFor(conversationId: string): void {
     if (slot.convId) keepHeldSends(slot.convId, []);
   }
   keepHeldSends(conversationId, []);
-  droppedAt.set(conversationId, Date.now());
+  drops.set(conversationId, (drops.get(conversationId) ?? 0) + 1);
 }
 
 /** Per person: the next one to sign in in this tab must not send what the last one queued in a chat both have. */
