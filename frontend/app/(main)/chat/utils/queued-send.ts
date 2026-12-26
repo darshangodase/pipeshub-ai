@@ -1,5 +1,6 @@
 import i18n from 'i18next';
 import { chatExtension } from '@/config';
+import { captureSession } from '@/lib/api/session-cache';
 import type { HeldQuestion } from '@/lib/store/setup-required-store';
 import { useChatStore } from '@/app/(main)/chat/store';
 import type { ChatSlot, QueuedSend, StreamChatRequest } from '@/app/(main)/chat/types';
@@ -114,17 +115,28 @@ export function queueSend(slotId: string, message: QueuedMessage): boolean {
   return true;
 }
 
+/** When this tab last dropped what a chat had waiting: a message written there before that never comes back. */
+const droppedAt = new Map<string, number>();
+
 /**
- * A message whose chat may not be the open one by the time it can go: a send would go to the open one, so it waits in
- * its own chat's queue, and goes while the reader is there. One that `failed` waits for Retry. A full queue takes it
- * too, since it was sent before that chat was left.
+ * For a message whose chat may not be the open one by the time it can go, where a send would go. Called as it is
+ * written; what it returns puts it in its own chat's queue, and it goes while the reader is there. One that `failed`
+ * waits for Retry. A full queue takes it too, since it was sent before that chat was left.
  */
-export function queueForReturn(slotId: string, item: QueuedSend, failed?: string): void {
-  const slot = slotOf(slotId);
-  if (!slot) return;
-  setQueue(slotId, [...queueOf(slot), failed ? { ...item, failed } : item]);
-  // The chat page keeps the tab's copy, and it may not be the page in front.
-  if (slot.convId) keepHeldSends(slot.convId, queueOf(slotOf(slotId)));
+export function queueForReturn(slotId: string, item: QueuedSend): (failed?: string) => void {
+  const { convId, durableRun } = slotOf(slotId) ?? {};
+  const chatId = convId ?? durableRun?.sessionId;
+  const sameSession = captureSession();
+  return (failed) => {
+    if (!chatId || !sameSession() || droppedAt.get(chatId) >= item.queuedAt) return;
+    // Its slot may have been dropped to make room for other chats: the chat's new one takes it, or the tab's copy alone.
+    const id = slotOf(slotId) ? slotId : useChatStore.getState().getSlotByConvId(chatId)?.slotId;
+    const waiting = queueOf(slotOf(id));
+    const queue = [...(waiting.length > 0 ? waiting : heldSendsOf(chatId)), failed ? { ...item, failed } : item];
+    if (id) setQueue(id, queue);
+    // The chat page keeps the tab's copy, and it may not be the page in front.
+    keepHeldSends(chatId, queue);
+  };
 }
 
 /** Takes the first question off the queue to send it; the caller puts it back with `requeueFirst` if it can't go. */
@@ -227,6 +239,7 @@ export function dropQueuedFor(conversationId: string): void {
     if (slot.convId) keepHeldSends(slot.convId, []);
   }
   keepHeldSends(conversationId, []);
+  droppedAt.set(conversationId, Date.now());
 }
 
 /** Per person: the next one to sign in in this tab must not send what the last one queued in a chat both have. */
@@ -265,8 +278,8 @@ export function heldSendsOf(conversationId: string): QueuedSend[] {
     const raw = tabStorage()?.getItem(heldKey(conversationId));
     const held: unknown = raw ? JSON.parse(raw) : null;
     const list = Array.isArray(held) ? held : held ? [held] : [];
-    // One past the cap: a held question is kept even when the queue is full.
-    return list.filter(isHeld).slice(0, MAX_QUEUED_SENDS + 1);
+    // Not cut at the cap: a held question, or one that came back, was kept past it.
+    return list.filter(isHeld);
   } catch {
     return [];
   }

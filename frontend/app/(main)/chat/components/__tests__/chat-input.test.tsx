@@ -226,7 +226,7 @@ import { HINT_INTERVAL_MS } from '@/chat/hooks/use-rotating-hint';
 import { DRAFT_SAVE_DEBOUNCE_MS } from '@/chat/hooks/use-composer-draft';
 import { loadDraft, saveDraft } from '@/chat/utils/composer-draft';
 import { allowChatDraftWrites, discardAllChatDrafts } from '@/lib/storage/chat-drafts';
-import { editQueued, queueOf, queueSend } from '@/chat/utils/queued-send';
+import { editQueued, heldSendsOf, queueOf, queueSend } from '@/chat/utils/queued-send';
 import type { AttachmentRef } from '@/chat/types';
 import { ChatApi } from '@/chat/api';
 import { useBuiltinResults } from '@/chat/builtin-results';
@@ -259,6 +259,7 @@ beforeEach(() => {
   useChatStore.setState(initialChatState, true);
   useChatStore.setState({ settings: { ...initialChatState.settings, queryMode: 'chat' } });
   useToastStore.setState({ toasts: [] });
+  window.sessionStorage.clear();
   router.push.mockReset();
   streaming.cancelStreamForSlot.mockReset();
   streaming.streamRegenerateForSlot.mockReset();
@@ -3856,6 +3857,27 @@ describe('ChatInput — SLASH1 /commands', () => {
     await act(async () => {});
     expect(onSend).not.toHaveBeenCalled();
     expect(useChatStore.getState().slots[slotId]?.queue?.map((q) => q.query)).toEqual(['/triage INC-1', '/triage INC-2']);
+  });
+
+  it('a command, and a message its task refused, are kept for their chat when that is dropped from memory meanwhile', async () => {
+    const answer = deferred<{ status: 'refused'; code: null }>();
+    steering.steerRunningTask.mockReset();
+    steering.steerRunningTask.mockReturnValueOnce(answer.promise);
+    const slotId = startStreamingSlot({ durableRun: { agentId: 'agent-1', sessionId: 'conv-1', runId: 'run-1' } });
+    const { onSend } = renderInput();
+    for (const text of ['/triage INC-1', 'Also check 2025']) {
+      type(text);
+      fireEvent.keyDown(composer(), { key: 'Enter' });
+      await act(async () => {});
+    }
+
+    act(() => useChatStore.getState().evictSlot(slotId));
+    await act(async () => answer.resolve({ status: 'refused', code: null }));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(heldSendsOf('conv-1')).toMatchObject([
+      { query: '/triage INC-1' },
+      { query: 'Also check 2025', failed: "Couldn't add this to the running task. Send it again when the task finishes." },
+    ]);
   });
 });
 

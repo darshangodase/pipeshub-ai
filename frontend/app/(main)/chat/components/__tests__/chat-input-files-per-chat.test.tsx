@@ -116,6 +116,7 @@ const pick = (...files: File[]) =>
 
 beforeEach(() => {
   window.localStorage.clear();
+  window.sessionStorage.clear();
   allowChatDraftWrites();
   useAuthStore.setState({ user: { id: 'u1' } } as never);
   useChatStore.setState(initialChatState, true);

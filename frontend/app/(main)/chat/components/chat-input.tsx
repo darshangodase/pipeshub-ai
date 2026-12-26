@@ -2120,12 +2120,12 @@ export function ChatInput({
   /** A /command sent while a task runs: sent as the next turn once that task ends. */
   const queueCommand = (slotId: string, name: string) => {
     const text = message.trim();
-    const item = queuedItem({ query: text, requestExtras: requestExtrasOf() });
+    const waitThere = queueForReturn(slotId, queuedItem({ query: text, requestExtras: requestExtrasOf() }));
     composerRef.current?.clear();
     toast.success(t('slashCommands.queued', { name }), { description: t('slashCommands.queuedDescription') });
     void untilSlotIdle(slotId, Infinity).then(() => {
       if (useChatStore.getState().activeSlotId === slotId) onSend?.(text);
-      else queueForReturn(slotId, item);
+      else waitThere();
     });
   };
 
@@ -2155,7 +2155,7 @@ export function ChatInput({
     const files = uploadedFiles.filter((f) => f.status === 'uploaded' && f.ref);
     const refs = files.map((f) => f.ref!);
     if (!text && refs.length === 0) return;
-    const item = queuedItem({ query: text, attachments: refs, requestExtras: requestExtrasOf() });
+    const waitThere = queueForReturn(slotId, queuedItem({ query: text, attachments: refs, requestExtras: requestExtrasOf() }));
     composerRef.current?.clear();
     setUploadedFiles((held) => held.filter((f) => !files.includes(f)));
     setShowUploadArea(false);
@@ -2175,14 +2175,14 @@ export function ChatInput({
       } else if (outcome.status === 'not_active') {
         // The task finished meanwhile: this message starts the next one.
         if (stillOpen) onSend?.(text, refs.length > 0 ? refs : undefined);
-        else queueForReturn(slotId, item);
+        else waitThere();
       } else {
         toast.error(t('chat.steering.failed'));
         if (stillOpen && !messageRef.current.trim()) {
           setMessage(text);
           setUploadedFiles((held) => [...files, ...held]);
         } else {
-          queueForReturn(slotId, item, t('chat.steering.failed'));
+          waitThere(t('chat.steering.failed'));
         }
       }
     });

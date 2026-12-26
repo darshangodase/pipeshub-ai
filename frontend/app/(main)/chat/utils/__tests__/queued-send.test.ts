@@ -47,6 +47,8 @@ vi.mock('@/app/(main)/chat/runtime', async (importOriginal) => ({
 
 const { useChatStore } = await import('@/app/(main)/chat/store');
 streamed.started = (slotId) => useChatStore.getState().updateSlot(slotId, { isStreaming: true });
+const { MAX_SLOTS } = await import('@/app/(main)/chat/types');
+const { clearSessionCache } = await import('@/lib/api/session-cache');
 const { useToastStore } = await import('@/lib/store/toast-store');
 const { defaultChatExtension, defaultChatSlots } = await import('../../chat-extension');
 config.chatExtension = defaultChatExtension;
@@ -225,11 +227,11 @@ describe('sending what waits', () => {
 describe('a question whose chat is not the open one by the time it may go', () => {
   it('waits in its own chat, kept by the tab, and goes once the reader is back there', () => {
     const slotId = streamingChat();
-    const item = queuedItem({ query: '/triage INC-1', requestExtras: { extraField: ['a'] } });
+    const waitThere = queueForReturn(slotId, queuedItem({ query: '/triage INC-1', requestExtras: { extraField: ['a'] } }));
     answerEnds(slotId);
     streamingChat('conv-2');
 
-    queueForReturn(slotId, item);
+    waitThere();
     expect(streamed.calls).toEqual([]);
     expect(queries(slotId)).toEqual(['/triage INC-1']);
     // No page of that chat is there to keep it: a reload now must not lose it.
@@ -243,7 +245,7 @@ describe('a question whose chat is not the open one by the time it may go', () =
   it('one that failed waits for Retry with its reason, whatever waits already', () => {
     const slotId = streamingChat();
     answerEnds(slotId);
-    queueForReturn(slotId, queuedItem({ query: 'with a file', attachments: [FILE] }), 'Refused.');
+    queueForReturn(slotId, queuedItem({ query: 'with a file', attachments: [FILE] }))('Refused.');
     renderHook(() => useSendWhenFree(slotId));
     expect(streamed.calls).toEqual([]);
     expect(queueOf(slot(slotId))[0]).toMatchObject({ query: 'with a file', attachments: [FILE], failed: 'Refused.' });
@@ -252,13 +254,82 @@ describe('a question whose chat is not the open one by the time it may go', () =
     expect(streamed.calls.map((c) => c.query)).toEqual(['with a file']);
   });
 
-  it('is not lost in a full queue', () => {
+  it('is not lost in a full queue, nor is any of several once the tab reloads', () => {
     const slotId = streamingChat();
+    const waitThere = ['a', 'b', 'c'].map((query) => queueForReturn(slotId, queuedItem({ query })));
     for (let i = 0; i < MAX_QUEUED_SENDS; i += 1) queueSend(slotId, { query: `q${i}` });
     streamingChat('conv-2');
-    queueForReturn(slotId, queuedItem({ query: 'one more' }));
-    expect(queries(slotId).at(-1)).toBe('one more');
-    expect(heldSendsOf('conv-1')).toHaveLength(MAX_QUEUED_SENDS + 1);
+    waitThere.forEach((wait) => wait());
+    const all = queries(slotId);
+    expect(all).toHaveLength(MAX_QUEUED_SENDS + 3);
+    expect(all.slice(-3)).toEqual(['a', 'b', 'c']);
+
+    useChatStore.setState({ ...initialState, slots: {}, activeSlotId: null });
+    const after = streamingChat();
+    renderHook(() => useSendWhenFree(after));
+    expect(queries(after)).toEqual(all);
+    expect(heldSendsOf('conv-1').map((q) => q.query)).toEqual(all);
+  });
+
+  /** conv-1 with one question waiting and one message on its way back, then dropped to make room for other chats. */
+  const droppedForRoom = () => {
+    const slotId = streamingChat();
+    queueSend(slotId, { query: 'waits already' });
+    keepHeldSends('conv-1', queueOf(slot(slotId)));
+    const waitThere = queueForReturn(slotId, queuedItem({ query: '/triage INC-1', attachments: [FILE] }));
+    answerEnds(slotId);
+    for (let i = 0; i < MAX_SLOTS; i += 1) streamingChat(`other-${i}`);
+    expect(slot(slotId)).toBeUndefined();
+    return waitThere;
+  };
+
+  it('is there when its chat, dropped to make room for others, is opened again', () => {
+    droppedForRoom()('Refused.');
+    const again = streamingChat();
+    renderHook(() => useSendWhenFree(again));
+    expect(queueOf(slot(again))).toMatchObject([
+      { query: 'waits already' },
+      { query: '/triage INC-1', attachments: [FILE], failed: 'Refused.' },
+    ]);
+  });
+
+  it.each([true, false])('joins what waits in its chat when that is open again by then (loaded: %s)', (loaded) => {
+    const waitThere = droppedForRoom();
+    const again = streamingChat();
+    useChatStore.getState().updateSlot(again, { isInitialized: loaded });
+    renderHook(() => useSendWhenFree(again));
+    act(() => waitThere());
+    act(() => useChatStore.getState().updateSlot(again, { isInitialized: true }));
+    expect(queries(again)).toEqual(['waits already', '/triage INC-1']);
+    expect(heldSendsOf('conv-1').map((q) => q.query)).toEqual(['waits already', '/triage INC-1']);
+  });
+
+  it('never comes back to a chat deleted or archived meanwhile; one written there later does', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const slotId = streamingChat();
+    const written = queueForReturn(slotId, queuedItem({ query: 'before' }));
+    const dropped = droppedForRoom();
+    now.mockReturnValue(2000);
+    dropQueuedFor('conv-1');
+    written();
+    dropped();
+    expect(heldSendsOf('conv-1')).toEqual([]);
+
+    now.mockReturnValue(3000);
+    const again = streamingChat();
+    written();
+    queueForReturn(again, queuedItem({ query: 'after' }))();
+    expect(queries(again)).toEqual(['after']);
+    now.mockRestore();
+  });
+
+  it('is gone with the session it was written in: the next person in this tab never sends it', () => {
+    const waitThere = queueForReturn(streamingChat(), queuedItem({ query: 'mine' }));
+    clearSessionCache();
+    const theirs = streamingChat();
+    waitThere();
+    expect(queries(theirs)).toEqual([]);
+    expect(heldSendsOf('conv-1')).toEqual([]);
   });
 });
 

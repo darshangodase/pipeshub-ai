@@ -5,7 +5,7 @@ import { useChatStore } from '../store';
 import { cancelStreamForSlot, deleteOnceNamed } from '../streaming';
 import type { ChatSlot } from '../types';
 import { purgeJustClosedChat } from './purge-temporary-chat';
-import { keepHeldSends } from './queued-send';
+import { dropQueuedFor } from './queued-send';
 import { clearTemporaryChatSession } from './temporary-chat-session';
 
 /** The setup card holds a refused question of this chat, to be asked again. */
@@ -38,6 +38,6 @@ export function deleteTemporaryChat(slotId: string): void {
     sayDeleted();
     return;
   }
-  keepHeldSends(slot.convId, []);
+  dropQueuedFor(slot.convId);
   void purgeJustClosedChat(slot.convId).then((deleted) => deleted && sayDeleted());
 }
