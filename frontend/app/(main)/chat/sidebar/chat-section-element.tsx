@@ -665,6 +665,7 @@ export function ChatSectionElement({
       <MoveToProjectDialog
         open={moveDialogOpen}
         onOpenChange={setMoveDialogOpen}
+        conversationId={conversation.id}
         currentProjectId={conversation.projectId ?? null}
         onConfirm={handleConfirmMoveToProject}
       />
