@@ -65,6 +65,7 @@ import {
   type VersionRef,
 } from './closure';
 import {
+  ANSWER_DELETED,
   ANSWER_LOST,
   ANSWER_UNCONFIRMED,
   ANSWER_UNNAMED,
@@ -300,7 +301,7 @@ export interface ReadableAnswer {
   readable: ReadonlySet<string>;
   /** Ids asked and settled, readable or not; anything else could not be checked. */
   asked: ReadonlySet<string>;
-  /** Asked ids whose record is gone or deleted: not readable, and said apart for the asker. */
+  /** Asked ids whose record is gone or deleted: not readable, and said apart so a hidden answer can say why. */
   deleted: ReadonlySet<string>;
   /** Asked ids they can't open that are published to them now: they count for the reader's own answers alone. */
   published?: ReadonlySet<string>;
@@ -2623,7 +2624,7 @@ class Judge {
     }
     for (const project of listOf<string>(direct.projects)) {
       const read = this.projects.get(project);
-      // The asker keeps an answer whose project was deleted, as one whose sources were; nobody else does.
+      // The asker keeps an answer whose project was deleted; nobody else does.
       if (read === 'deleted' && isAsker && this.opts.forModel !== true)
         continue;
       outcomes.push(
@@ -2651,10 +2652,12 @@ class Judge {
       else unsettled = true;
     }
     if (denied.length > 0) {
-      const allDeleted = denied.every((id) => this.readable.deleted.has(id));
-      // The asker keeps an answer whose only missing sources were deleted; nobody else does.
-      if (!(allDeleted && isAsker && this.opts.forModel !== true))
-        outcomes.push(allDeleted ? 'deleted' : 'sources');
+      // A deleted record counts for its asker as for anyone: whether they could still open it before is not known.
+      outcomes.push(
+        denied.every((id) => this.readable.deleted.has(id))
+          ? 'deleted'
+          : 'sources',
+      );
     }
     if (unsettled) outcomes.push('unchecked');
     return combine(outcomes);
@@ -2840,27 +2843,16 @@ class Judge {
       const asker = this.askerOfKey(key);
       const isAsker = asker !== undefined && asker === reader.userId;
       if ((part.unsure || part.marks) && !isAsker) return 'parent';
-      const denied: string[] = [];
       for (const id of part.ids) {
         const state = this.recordState(id, key === `u:${reader.userId}`);
         if (state === 'open') continue;
-        if (state === 'closed') denied.push(id);
-        else if (isAsker && this.opts.forModel === true) denied.push(id);
-        else unchecked = true;
+        if (state === 'closed') return 'parent';
+        if (isAsker && this.opts.forModel === true) return 'parent';
+        unchecked = true;
       }
-      // The asker keeps an answer whose only missing sources were deleted; nobody else does.
-      if (
-        denied.length > 0 &&
-        !(
-          isAsker &&
-          this.opts.forModel !== true &&
-          denied.every((id) => this.readable.deleted.has(id))
-        )
-      )
-        return 'parent';
       for (const pid of part.projects) {
         const read = this.projects.get(pid);
-        // And one whose project was deleted.
+        // The asker keeps an answer whose project was deleted; nobody else does.
         if (read === 'deleted' && isAsker && this.opts.forModel !== true)
           continue;
         const outcome =
@@ -6395,7 +6387,9 @@ export function hiddenRowFor(
   const unchecked =
     verdict.verdict === 'unchecked' || verdict.reason === 'check_failed';
   // An asker's own answer never hides from them (`judgeRows`): "lost" is a copy's whose share ended, or no reader's.
-  const lost = reader === undefined || isCopy(row);
+  // Lost to a deleted source alone, it says so: nobody's access can bring it back.
+  const lost =
+    isCopy(row) || (reader === undefined && verdict.reason !== 'deleted');
   const why = notTheirsReason(row, verdict.reason);
   return {
     ...hiddenView(row),
@@ -6917,7 +6911,7 @@ export interface ReaderViewOptions extends VisibleRowsOptions {
 /** The verdict of a row the per-record view hid, by the marker it left. */
 const perRecordVerdict = (hidden: Plain): RowVerdict => ({
   verdict: hidden.reason === ANSWER_UNCONFIRMED.reason ? 'unchecked' : 'hidden',
-  reason: 'sources',
+  reason: hidden.reason === ANSWER_DELETED.reason ? 'deleted' : 'sources',
   validUntil: Date.now() + UNCHECKED_TTL_MS,
 });
 
@@ -7351,12 +7345,15 @@ const hiddenByView = (
   return marker.reason === ANSWER_UNCONFIRMED.reason ? 'unchecked' : 'hidden';
 };
 
-/** Why the per-record view hid an answer: what it used is not all known, for good (`ANSWER_UNNAMED`), or a source. */
-const reasonOfView = (view: Plain): 'sources' | 'unnamed' => {
+/**
+ * Why the per-record view hid an answer: what it used is not all known, for good (`ANSWER_UNNAMED`), a source it used
+ * was deleted (`ANSWER_DELETED`), or a source.
+ */
+const reasonOfView = (view: Plain): 'sources' | 'unnamed' | 'deleted' => {
   const marker = view.answerHidden;
-  return isPlain(marker) && marker.reason === ANSWER_UNNAMED.reason
-    ? 'unnamed'
-    : 'sources';
+  const reason = isPlain(marker) ? marker.reason : undefined;
+  if (reason === ANSWER_UNNAMED.reason) return 'unnamed';
+  return reason === ANSWER_DELETED.reason ? 'deleted' : 'sources';
 };
 
 /** An answer hidden from the reader before the one looked at, and whether that one's own lists may still decide it. */
@@ -7631,7 +7628,7 @@ function withoutLabels<M extends object>(
     const id = idOf(row._id);
     const viewed = hiddenByView(view as unknown as Plain);
     let hidden = viewed;
-    let reason: 'sources' | 'unnamed' | 'parent' = reasonOfView(
+    let reason: ReturnType<typeof reasonOfView> | 'parent' = reasonOfView(
       view as unknown as Plain,
     );
     // Unknown although the check answered: what the answer was given is not all named, and trying again changes nothing.
