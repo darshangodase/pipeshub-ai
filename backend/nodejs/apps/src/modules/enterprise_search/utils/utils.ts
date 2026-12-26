@@ -1,4 +1,5 @@
 import { afterLastInput } from './finished-replies';
+import { RAN_ACTION } from '../../agent-harness/domain/started-actions';
 import { parseTurnLabel } from '../../agent-harness/domain/turn-labels';
 import {
   couldNotDoOf,
@@ -3542,6 +3543,7 @@ export const replaceMessageWithError = async (
   try {
     const errorsBefore = conversation.conversationErrors?.length ?? 0;
     const onConversation = failsOnConversation(run, conversation);
+    const acted = run?.ranAction?.() === true;
     const now = Date.now();
     conversation.status = CONVERSATION_STATUS.FAILED;
     conversation.failedRunBy = askerOfTurn(run, conversation);
@@ -3558,7 +3560,18 @@ export const replaceMessageWithError = async (
         errorType,
         messageObjectId,
         stack,
-        metadata,
+        acted ? new Map([...(metadata ?? []), [RAN_ACTION, true]]) : metadata,
+        askerOfTurn(run, conversation),
+      );
+    } else if (acted) {
+      // What the action was and why the run failed stay unsaid: neither is the owner's to read.
+      addErrorToConversation(
+        conversation,
+        CHAT_ERROR_MESSAGES.interrupted,
+        undefined,
+        messageObjectId,
+        stack,
+        new Map([[RAN_ACTION, true]]),
         askerOfTurn(run, conversation),
       );
     } else if (stack !== undefined) {
@@ -3599,7 +3612,21 @@ export const replaceMessageWithError = async (
           );
         }
       }
-      return patchTurnSession(conversation, patch, run, dbSession);
+      const patched = await patchTurnSession(
+        conversation,
+        patch,
+        run,
+        dbSession,
+      );
+      // After the chat's own row, as every writer locks them. It holds whoever has the run by now: the action was made.
+      if (kept && acted) {
+        await getConversationRepository().markAnswerActed(
+          String(messageId),
+          String(conversation.orgId),
+          dbSession ?? undefined,
+        );
+      }
+      return patched;
     });
 
     if (!saved) {

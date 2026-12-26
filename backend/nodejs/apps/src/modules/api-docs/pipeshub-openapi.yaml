@@ -3650,6 +3650,9 @@ components:
           description: >-
             UX3. Regenerate the conversation's last answer: in the admission's transaction that answer and
             its question leave the conversation, and the question as stored (not `query`) is asked again.
+            The messages added while the answer was written wait on the new run, in their order.
+            Someone the conversation is shared with regenerates only an answer they asked for; any other is 404.
+            400 when the answer has messages another person added, or a run of this version can't be given them.
             Only on an existing session; 409 HTTP_AGENT_HARNESS_REGENERATE_NOT_LAST when `messageId` is not
             the last answer, 409 HTTP_AGENT_HARNESS_RUN_ACTIVE while a run is active.
           properties:
@@ -15529,6 +15532,10 @@ components:
         when omitted the model selection and execution context from the
         original message are reused.
 
+        Messages added while the answer was written are asked again with the
+        question by a durable run. Any other run, and an edit, asks one question
+        only: there such an answer is refused and the chat stays as it was.
+
         Supported fields:
         - `attachments` — optional files of the edited question, replacing the
           stored ones (an empty list removes them all); omitted keeps them.
@@ -15582,9 +15589,11 @@ components:
           maxLength: 100000
           description: |
             The edited question to answer in place of the stored one. Only the
-            last question of a conversation can be edited, and not one that ran
-            an approved action or is itself a tool-approval or question-card
-            answer. A turn that went through an answered question card can be
+            last question of a conversation can be edited, and not one whose
+            answer ran an action or that is itself a tool-approval or question-card
+            answer. An answer saved before actions were marked on it may not say
+            that it ran one, so its question may still be edited: do not rely on
+            this refusal alone to keep an action from running again. A turn that went through an answered question card can be
             edited: the question is rewritten and the whole turn, including its
             card and the card's answers, is replaced by the new answer. A card
             turn that spans more than 50 saved rows cannot be edited; the
@@ -62650,7 +62659,7 @@ paths:
                     type: string
                     format: objectId
         '400':
-          description: Invalid body, or the conversation is an agent chat.
+          description: Invalid body, the conversation is an agent chat, or an answer to the question already ran an action.
           content:
             application/json:
               schema:
@@ -62742,8 +62751,9 @@ paths:
         repeat). A branch id replaces the conversation's messages from the compared
         question onward with the branch's turn (question, answer, tool calls, citations,
         model, parts), sets the conversation's status and model from the branch, and
-        deletes the branches; the client then refetches the conversation. A conversation
-        that is only waiting on a question card may be chosen over. Requires the
+        deletes the branches; the client then refetches the conversation. A branch of an
+        earlier question stays while it is still being answered, or when its answer ran an
+        action. A conversation that is only waiting on a question card may be chosen over. Requires the
         `ENABLE_CHAT_COMPARE` feature flag; owner only.
       operationId: chooseCompare
       security:
@@ -62781,7 +62791,7 @@ paths:
                     type: boolean
                     description: True when the conversation has no branch left, i.e. the choice was already made.
         '400':
-          description: Invalid body, or the conversation is an agent chat.
+          description: Invalid body, the conversation is an agent chat, or the answer that would be removed ran an action and the kept one did not.
           content:
             application/json:
               schema:
