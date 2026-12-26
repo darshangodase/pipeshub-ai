@@ -834,7 +834,7 @@ export const redactRunConversationFor = async (
   );
   return {
     ...(owner === viewer.userId
-      ? conversation
+      ? conversationExtensions().views.viewRunFailures(conversation, userId)
       : {
           ...withoutOwnerOnlyFields(conversation),
           sharedWith: undefined,
@@ -2726,7 +2726,10 @@ export const buildConversationResponse = (
       accessView && !accessView.isOwner ? undefined : conversation.sharedWith,
     status: conversation.status,
     failReason:
-      accessView && !accessView.isOwner ? undefined : conversation.failReason,
+      accessView && !accessView.isOwner
+        ? undefined
+        : conversationExtensions().views.viewRunFailures(conversation, userId)
+            .failReason,
     projectId: conversation.projectId,
     projectVisibility: conversation.projectVisibility,
     // Runs on the durable harness (LC2FIX): the chat's commands follow the session, not its latest answer.

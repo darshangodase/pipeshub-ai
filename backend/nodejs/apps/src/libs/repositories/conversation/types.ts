@@ -64,6 +64,8 @@ export interface SessionErrorDto {
   messageId?: string;
   stack?: string;
   metadata?: Map<string, unknown> | Record<string, unknown>;
+  /** Who asked the run that failed; absent on failures saved before it was recorded. */
+  requestedBy?: string;
 }
 
 /** A session row. `sessionType`, `nextSeq` and `activeRunId` are internal and never read through here except where noted. */
@@ -411,6 +413,8 @@ export interface MessageLabelRow {
   sourcesRead?: unknown;
   requestedBy?: string;
   authorUserId?: string;
+  /** Who sent a collaborator's turn the harness wrote. */
+  senderId?: string;
   runId?: string;
   respondingAgentKey?: string;
   sharedFrom?: unknown;

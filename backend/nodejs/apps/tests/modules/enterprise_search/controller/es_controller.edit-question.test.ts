@@ -1176,11 +1176,13 @@ describe('es_controller editing the last question', () => {
 
       it('puts a question back as its writer\'s when the new answer cannot be saved', async () => {
         sinon.stub(searchUtils, 'handleRegenerationSuccess').rejects(new Error('database is down'))
-        const run = await start({ edit: 'What changed in v2?', handedOverFrom: BOB })
+        const CARL = 'ca71ca71ca71ca71ca71ca71'
+        const run = await start({ edit: 'What changed in v2?', handedOverFrom: BOB, questionFields: { metadata: { partAuthorId: CARL } } })
         run.ai.send('RUN_FINISHED', finalAnswer('Two things.'))
         await end(run)
 
         expect(lastRow(run, 'user_query')).to.deep.equal({ content: FIRST_QUESTION, author: BOB, asker: null })
+        expect(JSON.stringify(run.messages().filter((m) => m.messageType === 'user_query').at(-1)?.metadata)).to.include(CARL)
       })
     })
 
