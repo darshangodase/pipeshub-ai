@@ -14,8 +14,8 @@ type Arrival = { start: number; end: number; at: number };
 const textLength = (root: Node): number => (root.textContent ?? '').length;
 
 /**
- * Ranges over `root`'s text for character offsets `[start, end)` in its text order. New text stands at the end, so it is
- * looked for from there: a frame costs what was added, not all the answer holds.
+ * Ranges over `root`'s text for character offsets `[start, end)`; `spans` are in text order and do not overlap. New text
+ * stands at the end, so it is looked for from there: a frame costs what was added, not all the answer holds.
  */
 export function textRanges(root: Node, spans: ReadonlyArray<readonly [number, number]>, length = textLength(root)): Range[] {
   const ranges: Range[] = [];
@@ -63,13 +63,17 @@ export function useStreamFade(box: RefObject<HTMLElement | null>, streaming: boo
       return;
     }
     const length = textLength(root);
-    // Drawn text may go again (a correction). What came in past the new end goes with it: the words that come next take
-    // its place, and two pieces over each other cannot be drawn.
-    if (length < s.length) {
+    if (s.length < 0) {
+      // The first draw is what was there already (a reload, a remount): it does not come in again. Spans still fading
+      // from an earlier stream measured another text.
+      s.arrivals = [];
+    } else if (length < s.length) {
+      // The drawn text can get shorter (another text replaces it, markup closes). What is gone fades no more, so the
+      // spans stay in text order without overlap, as `textRanges` needs them.
       s.arrivals = s.arrivals.filter((a) => a.start < length).map((a) => ({ ...a, end: Math.min(a.end, length) }));
+    } else if (length > s.length) {
+      s.arrivals.push({ start: s.length, end: length, at: performance.now() });
     }
-    // The first draw is what was there already (a reload, a remount): it does not come in again.
-    if (s.length >= 0 && length > s.length) s.arrivals.push({ start: s.length, end: length, at: performance.now() });
     s.length = length;
     if (s.frame || s.arrivals.length === 0) return;
     const paint = (now: number) => {

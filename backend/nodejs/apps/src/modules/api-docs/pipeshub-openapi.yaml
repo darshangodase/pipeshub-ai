@@ -3650,6 +3650,9 @@ components:
           description: >-
             UX3. Regenerate the conversation's last answer: in the admission's transaction that answer and
             its question leave the conversation, and the question as stored (not `query`) is asked again.
+            The messages added while the answer was written wait on the new run, in their order.
+            Someone the conversation is shared with regenerates only an answer they asked for; any other is 404.
+            400 when the answer has messages another person added, or a run of this version can't be given them.
             Only on an existing session; 409 HTTP_AGENT_HARNESS_REGENERATE_NOT_LAST when `messageId` is not
             the last answer, 409 HTTP_AGENT_HARNESS_RUN_ACTIVE while a run is active.
           properties:
@@ -14084,6 +14087,14 @@ components:
                 nullable: true
                 enum: [OWNER, WRITER, READER]
                 description: Permission role (null for team permissions; teams are not assigned roles)
+              teamRole:
+                type: string
+                nullable: true
+                enum: [WRITER, READER]
+                description: |
+                  On a project's file collection, what the project gives the team: `WRITER` may change the
+                  files, `READER` reads them. Null for a user, for a team on any other knowledge base, and
+                  for a team shared with before levels were stored, whose members read the files.
               type:
                 type: string
                 enum: [USER, TEAM]
@@ -15521,6 +15532,10 @@ components:
         when omitted the model selection and execution context from the
         original message are reused.
 
+        Messages added while the answer was written are asked again with the
+        question by a durable run. Any other run, and an edit, asks one question
+        only: there such an answer is refused and the chat stays as it was.
+
         Supported fields:
         - `attachments` — optional files of the edited question, replacing the
           stored ones (an empty list removes them all); omitted keeps them.
@@ -15574,9 +15589,11 @@ components:
           maxLength: 100000
           description: |
             The edited question to answer in place of the stored one. Only the
-            last question of a conversation can be edited, and not one that ran
-            an approved action or is itself a tool-approval or question-card
-            answer. A turn that went through an answered question card can be
+            last question of a conversation can be edited, and not one whose
+            answer ran an action or that is itself a tool-approval or question-card
+            answer. An answer saved before actions were marked on it may not say
+            that it ran one, so its question may still be edited: do not rely on
+            this refusal alone to keep an action from running again. A turn that went through an answered question card can be
             edited: the question is rewritten and the whole turn, including its
             card and the card's answers, is replaced by the new answer. A card
             turn that spans more than 50 saved rows cannot be edited; the
@@ -16864,7 +16881,8 @@ components:
             agent the reader can't use; `stopped`, its asker stopped it before
             anything recorded what it used; `deleted`, every source it used itself that
             the reader can't open was deleted (an earlier answer it built on may be
-            hidden from them too).
+            hidden from them too). On the reader's own answer `deleted` is
+            said only when nothing else hides it.
     RedactedSource:
       type: object
       additionalProperties: false
@@ -56709,7 +56727,8 @@ paths:
 
         Returns every user and team permission on the KB. User entries carry the graph id in
         `id` and the Mongo user id in `userId`. Team entries have `type: TEAM` and `role`,
-        `userId` and `email` all `null` (teams are not assigned roles).
+        `userId` and `email` all `null` (teams are not assigned roles). For a team on a project's
+        file collection, `teamRole` is what the project gives it.
 
         **Request:** `kbId` is only checked to be non-empty (an id that is not a UUID is looked
         up and answered `404`); any query string or body is ignored.
@@ -62640,7 +62659,7 @@ paths:
                     type: string
                     format: objectId
         '400':
-          description: Invalid body, or the conversation is an agent chat.
+          description: Invalid body, the conversation is an agent chat, or an answer to the question already ran an action.
           content:
             application/json:
               schema:
@@ -62732,8 +62751,9 @@ paths:
         repeat). A branch id replaces the conversation's messages from the compared
         question onward with the branch's turn (question, answer, tool calls, citations,
         model, parts), sets the conversation's status and model from the branch, and
-        deletes the branches; the client then refetches the conversation. A conversation
-        that is only waiting on a question card may be chosen over. Requires the
+        deletes the branches; the client then refetches the conversation. A branch of an
+        earlier question stays while it is still being answered, or when its answer ran an
+        action. A conversation that is only waiting on a question card may be chosen over. Requires the
         `ENABLE_CHAT_COMPARE` feature flag; owner only.
       operationId: chooseCompare
       security:
@@ -62771,7 +62791,7 @@ paths:
                     type: boolean
                     description: True when the conversation has no branch left, i.e. the choice was already made.
         '400':
-          description: Invalid body, or the conversation is an agent chat.
+          description: Invalid body, the conversation is an agent chat, or the answer that would be removed ran an action and the kept one did not.
           content:
             application/json:
               schema:
@@ -68542,7 +68562,9 @@ paths:
         by the scoped token was already asked for, whether the org's conversations cited the record or only read it. The
         connectors service's deleted-record sweep asks it for an org whose graph holds no record, so it clears again
         only the text of records a redaction was requested for. An id here says the request was recorded, not that the
-        text is gone: the request is recorded before the text is cleared. Not callable with a user's bearer token.
+        text is gone: the request is recorded before the text is cleared. `cited` lists those among the asked ids that
+        a citation of the org, not yet redacted, names: the sweep leaves such a record until its redaction was asked
+        for or an admin allowed it. Not callable with a user's bearer token.
       operationId: internalRedactedConversationRecords
       security:
         - scopedToken: []
@@ -68566,15 +68588,20 @@ paths:
                     maxLength: 128
       responses:
         '200':
-          description: The ids among those asked that a redaction was already requested for.
+          description: The ids among those asked that a redaction was already requested for, and those still cited.
           content:
             application/json:
               schema:
                 type: object
                 required:
                   - redacted
+                  - cited
                 properties:
                   redacted:
+                    type: array
+                    items:
+                      type: string
+                  cited:
                     type: array
                     items:
                       type: string
@@ -68769,6 +68796,18 @@ paths:
                   minItems: 1
                   maxItems: 200
                   items:
+                    type: string
+                    minLength: 1
+                    maxLength: 128
+                uploaders:
+                  type: object
+                  description: |
+                    Who uploaded each file, by record id, where its record says so. A message that attaches a
+                    file named here carries it, unless it was noted when the file was put there that someone
+                    else did, and the message is no copy. When that can't be told, the file counts as carried:
+                    no such note, a name filled in later, or a chat that is gone. A file not named here is
+                    carried by every message that attaches it.
+                  additionalProperties:
                     type: string
                     minLength: 1
                     maxLength: 128
@@ -96944,6 +96983,69 @@ paths:
           description: The body names anything but one user id
         '503':
           description: Some keys could not be erased yet; call again
+  /kb/{kbId}/internal/team-level:
+    post:
+      tags:
+        - Permissions
+      summary: Set what a project gives teams on its files (internal)
+      description: |
+        Internal service-to-service call from Node when a project is opened. A team that already has
+        access to the project's file collection gets the level the stored project says. `WRITER` is
+        set only where no level is stored yet; `READER` always. A team without access gets none, the
+        organization's team of everybody is never given `WRITER`, and any other knowledge base is left
+        as it is. The service JWT must include `project-files:level`; the org is taken from that token.
+      operationId: setProjectFilesTeamLevel
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: kbId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - teamIds
+                - role
+              properties:
+                teamIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: string
+                role:
+                  type: string
+                  enum: [READER, WRITER]
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - changedTeams
+                properties:
+                  changedTeams:
+                    type: array
+                    items:
+                      type: string
+                    description: The teams whose level changed
+        '401':
+          description: The service token names no org
+        '403':
+          description: Service token missing project-files:level
+        '422':
+          description: The body names no team, or another role
+        '500':
+          description: The level could not be set; nothing was raised
   /entity/internal/project-access/limit:
     post:
       tags:
@@ -96968,7 +97070,7 @@ paths:
               required:
                 - collectionId
                 - users
-                - teamIds
+                - teams
               properties:
                 collectionId:
                   type: string
@@ -96981,11 +97083,12 @@ paths:
                     type: string
                     enum: [OWNER, WRITER, READER]
                   description: The highest role of each person, by user id. Exactly one is the OWNER.
-                teamIds:
-                  type: array
-                  items:
+                teams:
+                  type: object
+                  additionalProperties:
                     type: string
-                  description: Teams that keep their access; `all_<orgId>` is the whole organization.
+                    enum: [WRITER, READER]
+                  description: The highest level of each team, by team id; `all_<orgId>` is the whole organization.
                 ownerGone:
                   type: boolean
                   default: false

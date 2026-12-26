@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { cleanup, renderHook } from '@testing-library/react';
 import { textRanges, useStreamFade } from '../use-stream-fade';
 
 describe('textRanges', () => {
@@ -28,113 +28,138 @@ describe('textRanges', () => {
 });
 
 describe('useStreamFade', () => {
+  class FakeHighlight {
+    ranges: Range[];
+    constructor(...ranges: Range[]) {
+      this.ranges = ranges;
+    }
+  }
   let now = 0;
   let frames: FrameRequestCallback[] = [];
-  let highlights: Map<string, { ranges: Range[] }>;
-  let failing = false;
-  const root = document.createElement('div');
-  const box = { current: root };
+  let highlights = new Map<string, FakeHighlight>();
 
-  /** Runs the frames asked for until `ms` have passed; an error in one is the page's, and the next still comes. */
-  const pass = (ms: number) => {
-    for (const until = now + ms; now < until; ) {
-      now += 16;
-      const pending = frames;
-      frames = [];
-      for (const cb of pending) {
-        try {
-          cb(now);
-        } catch {
-          // Reported by the browser.
-        }
-      }
-    }
-  };
-  /** Draws `text` as the answer while it streams, or as it ends. */
-  const stream = () => {
-    root.innerHTML = '<p>Intro.</p>';
-    const view = renderHook(({ streaming }) => useStreamFade(box, streaming), { initialProps: { streaming: true } });
-    return (html: string, streaming = true) => {
-      root.innerHTML = html;
-      view.rerender({ streaming });
+  /** An answer whose drawn paragraphs the test sets, one render each. */
+  const mountAnswer = () => {
+    const root = document.createElement('div');
+    const box = { current: root };
+    const put = (paragraphs: string[]) =>
+      root.replaceChildren(
+        ...paragraphs.map((text) => {
+          const p = document.createElement('p');
+          p.textContent = text;
+          return p;
+        }),
+      );
+    const { rerender } = renderHook(({ streaming }) => useStreamFade(box, streaming), { initialProps: { streaming: false } });
+    return (paragraphs: string[], streaming = true) => {
+      put(paragraphs);
+      rerender({ streaming });
     };
   };
-  const faded = () => [...highlights.values()].flatMap((h) => h.ranges.map(String)).join('');
+  const frame = (ms = 16) => {
+    now += ms;
+    const pending = frames;
+    frames = [];
+    for (const cb of pending) cb(now);
+  };
+  const fading = (stage: string) => highlights.get(stage)?.ranges.map((r) => r.toString());
 
   beforeEach(() => {
     now = 1000;
     frames = [];
-    failing = false;
     highlights = new Map();
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
     vi.stubGlobal('cancelAnimationFrame', () => {});
     vi.stubGlobal('CSS', { highlights });
-    vi.stubGlobal('Highlight', class {
-      ranges: Range[];
-      constructor(...ranges: Range[]) {
-        if (failing) throw new DOMException('The offset is larger than the node.', 'IndexSizeError');
-        this.ranges = ranges;
-      }
-    });
+    vi.stubGlobal('Highlight', FakeHighlight);
   });
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  it('fades new words in, and leaves nothing faded', () => {
-    const draw = stream();
-    draw('<p>Intro. New words.</p>');
-    pass(16);
-    expect(faded()).toBe(' New words.');
-    pass(400);
+  it('fades in what each render adds, then asks for no more frames', () => {
+    const draw = mountAnswer();
+    draw(['Hello']);
+    expect(frames).toHaveLength(0);
+    draw(['Hello big world']);
+    frame();
+    expect(fading('stream-fresh-1')).toEqual([' big world']);
+    frame(100);
+    expect(fading('stream-fresh-1')).toBeUndefined();
+    expect(fading('stream-fresh-2')).toEqual([' big world']);
+    frame(300);
     expect(highlights.size).toBe(0);
     expect(frames).toHaveLength(0);
   });
 
-  it('fades the last words of an answer that has just ended', () => {
-    const draw = stream();
-    draw('<p>Intro. The end.</p>');
-    pass(16);
-    draw('<p>Intro. The end.</p>', false);
-    pass(16);
-    expect(faded()).toBe(' The end.');
-    pass(400);
+  it('keeps fading when a shorter text replaces the answer and grows past its old length', () => {
+    const draw = mountAnswer();
+    draw(['Part one. ']);
+    draw(['Part one. ', 'Part two, thirty letters long.']);
+    draw(['New ']);
+    draw(['New a']);
+    draw(['New an', 'swer that runs on well past where the first one ended.']);
+    expect(() => frame()).not.toThrow();
+    expect(fading('stream-fresh-1')).toEqual(['a', 'nswer that runs on well past where the first one ended.']);
+    // The loop goes on to its end, so no word stays blurred.
+    frame(400);
     expect(highlights.size).toBe(0);
+    expect(frames).toHaveLength(0);
   });
 
-  it('goes on when drawn text is taken away and comes again, and leaves nothing faded', () => {
-    const table = (...cells: string[]) =>
-      `<p>Intro.</p><table><tr><td>Task</td><td>Owner</td></tr>${cells.length ? `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>` : ''}</table>`;
-    const draw = stream();
-    // A row drawn, gone and drawn again piece by piece, all while its first words still fade in.
-    draw(table('Landing page', 'Priya Nair'));
-    pass(16);
-    draw(table());
-    draw(table('La'));
-    draw(table('Landing page', 'Priya Nair', 'At risk'));
-    pass(16);
-    expect(faded()).toContain('At risk');
-    pass(400);
+  it('cuts a span the shorter text ends inside', () => {
+    const draw = mountAnswer();
+    draw(['Hello']);
+    draw(['Hello big world']);
+    draw(['Hello big']);
+    draw(['Hello big day']);
+    frame();
+    expect(fading('stream-fresh-1')).toEqual([' big', ' day']);
+  });
+
+  it('fades the last words of an answer that has just ended', () => {
+    const draw = mountAnswer();
+    draw(['Intro.']);
+    draw(['Intro. The end.']);
+    draw(['Intro. The end.'], false);
+    frame();
+    expect(fading('stream-fresh-1')).toEqual([' The end.']);
+    frame(400);
     expect(highlights.size).toBe(0);
-    draw(table('Landing page', 'Priya Nair', 'At risk', 'Late'));
-    pass(16);
-    expect(faded()).toBe('Late');
   });
 
   it('clears the fade after a frame that could not be drawn, and goes on with the next words', () => {
-    const draw = stream();
-    draw('<p>Intro. New</p>');
-    pass(16);
+    const draw = mountAnswer();
+    draw(['Intro.']);
+    draw(['Intro. New']);
+    frame();
     expect(highlights.size).toBe(1);
-    failing = true;
-    pass(120);
-    failing = false;
-    pass(400);
+    vi.stubGlobal('Highlight', class {
+      constructor() {
+        throw new DOMException('The offset is larger than the node.', 'IndexSizeError');
+      }
+    });
+    expect(() => frame(100)).toThrow();
+    vi.stubGlobal('Highlight', FakeHighlight);
+    frame(300);
     expect(highlights.size).toBe(0);
-    draw('<p>Intro. New words</p>');
-    pass(16);
-    expect(faded()).toBe(' words');
+    draw(['Intro. New words']);
+    frame();
+    expect(fading('stream-fresh-1')).toEqual([' words']);
+  });
+
+  it('drops what still fades from the stream before when a new one starts', () => {
+    const draw = mountAnswer();
+    draw(['Part one. ']);
+    draw(['Part one. ', 'Part two, thirty letters long.']);
+    draw(['Part one. ', 'Part two, thirty letters long.'], false);
+    draw(['New ']);
+    draw(['New a']);
+    draw(['New an', 'swer that runs on well past where the first one ended.']);
+    expect(() => frame()).not.toThrow();
+    expect(fading('stream-fresh-1')).toEqual(['a', 'nswer that runs on well past where the first one ended.']);
   });
 });

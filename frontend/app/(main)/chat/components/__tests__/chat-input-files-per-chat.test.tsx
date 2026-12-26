@@ -449,7 +449,7 @@ describe('ChatInput: picked files while a question is edited', () => {
 });
 
 describe('ChatInput: files of a message that did not go', () => {
-  it('leave the box with the message, and a refusal puts them back in the chat it was sent from', async () => {
+  it('leave the box with the message, and a refusal puts them back', async () => {
     const [first, second] = openChats('conv-1', 'conv-2');
     let refuse!: () => void;
     const onSend = vi.fn(() => new Promise<boolean>((resolve) => (refuse = () => resolve(false))));
@@ -462,11 +462,16 @@ describe('ChatInput: files of a message that did not go', () => {
     await enter();
     expect(onSend).toHaveBeenCalledTimes(1);
 
+    await act(async () => refuse());
+    expect(chip('plan.pdf')).toBeTruthy();
+    // With another chat open by then, they wait with the message above the box of the chat it was sent from.
+    await enter();
     goTo(second);
     await act(async () => refuse());
     expect(chip('plan.pdf')).toBeNull();
     goTo(first);
-    expect(chip('plan.pdf')).toBeTruthy();
+    expect(chip('plan.pdf')).toBeNull();
+    expect(store().slots[first]?.queue).toMatchObject([{ query: 'A question', attachments: [ref('plan.pdf')] }]);
   });
 
   describe('for a running task', () => {
