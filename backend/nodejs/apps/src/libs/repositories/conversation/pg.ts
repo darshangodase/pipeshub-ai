@@ -722,7 +722,7 @@ const authorshipParams = (
     v != null ? (oidOf(String(v)) ?? null) : null,
   ) as [string | null, string | null, string | null];
 
-/** Takes `k` change stamps from the session's `rev` under its row lock; the first of them. */
+/** Takes `n` change stamps from the session's `rev` under its row lock; the first of them. */
 async function takeChangeRevs(
   k: PgKernelTx,
   sessionId: string,
@@ -2272,7 +2272,7 @@ export class PgConversationRepository
       // that holds no run matches nothing.
       const r = await k.query(
         `/* pipeshub:conversation.patch_turn_session */ UPDATE conversation.chat_sessions s SET
-            last_activity_at = $3,
+            last_activity_at = COALESCE($3::timestamptz, s.last_activity_at),
             title = COALESCE($4, s.title),
             status = COALESCE($5, s.status),
             fail_reason = CASE WHEN $6::boolean THEN NULL ELSE COALESCE($7, s.fail_reason) END,
@@ -2289,7 +2289,9 @@ export class PgConversationRepository
         [
           k.orgId,
           oid,
-          new Date(patch.lastActivityAt),
+          patch.lastActivityAt === undefined
+            ? null
+            : new Date(patch.lastActivityAt),
           patch.title ?? null,
           patch.status ?? null,
           patch.clearFailReason === true,
@@ -2903,6 +2905,20 @@ export class PgConversationRepository
     );
   }
 
+  async holdRun(
+    r: Pick<RunReservation, 'sessionId' | 'runId'>,
+    tx?: Tx,
+  ): Promise<boolean> {
+    return inUnit(tx, { write: true }, async (k) => {
+      const held = await k.query(
+        `/* pipeshub:conversation.hold_run */ UPDATE conversation.chat_sessions SET last_activity_at = $4
+          WHERE org_id = $1 AND id = $2::text AND active_run_id = $3`,
+        [k.orgId, r.sessionId, r.runId, new Date()],
+      );
+      return (held.rowCount ?? 0) === 1;
+    });
+  }
+
   async touchRun(id: string, runId?: string): Promise<void> {
     const oid = oidOf(id);
     if (!oid) return;
@@ -3375,7 +3391,7 @@ export class PgConversationRepository
     messageId: string,
     orgId: string,
     sessionId: string,
-    content: string,
+    content: string | null,
     files?: QuestionFiles,
     tx?: Tx,
     writer?: QuestionWriter,
@@ -3444,15 +3460,15 @@ export class PgConversationRepository
       const { rows } = await k.query<
         MessageSqlRow & { content_rev_after: number | null }
       >(
-        SQL(`/* pipeshub:conversation.update_user_query */ UPDATE conversation.chat_messages m SET content = $4,
+        SQL(`/* pipeshub:conversation.update_user_query */ UPDATE conversation.chat_messages m SET content = COALESCE($4::text, m.content),
             attachments = COALESCE($5::jsonb, m.attachments), updated_at = $6, change_rev = $7,
             harness = CASE WHEN $8::jsonb IS NULL THEN m.harness ELSE COALESCE(m.harness, '{}'::jsonb) || $8::jsonb END,
-            content_rev = CASE WHEN m.content IS DISTINCT FROM $4 THEN COALESCE(m.content_rev, 0) + 1 ELSE m.content_rev END,
+            content_rev = CASE WHEN m.content IS DISTINCT FROM COALESCE($4::text, m.content) THEN COALESCE(m.content_rev, 0) + 1 ELSE m.content_rev END,
             author_user_id = COALESCE($9::text, m.author_user_id),
             requested_by = CASE WHEN $9::text IS NULL THEN m.requested_by END,
             sender_id = CASE WHEN $9::text IS NULL THEN m.sender_id END,
             applied_filters = CASE WHEN $9::text IS NULL THEN m.applied_filters ELSE $10::jsonb END,
-            metadata = CASE WHEN $9::text IS NULL AND (NOT $13::boolean OR m.content IS NOT DISTINCT FROM $4) THEN m.metadata
+            metadata = CASE WHEN $9::text IS NULL AND (NOT $13::boolean OR m.content IS NOT DISTINCT FROM COALESCE($4::text, m.content)) THEN m.metadata
               WHEN $14::text IS NULL THEN m.metadata - $12::text
               ELSE COALESCE(m.metadata, '{}'::jsonb) || jsonb_build_object($12::text, $14::text) END,
             reference_data = CASE WHEN $9::text IS NULL THEN m.reference_data ELSE $11::jsonb END
@@ -3462,7 +3478,9 @@ export class PgConversationRepository
           k.orgId,
           mid,
           sid,
-          stripNul(content, 'conversation', 'message'),
+          content === null
+            ? null
+            : stripNul(content, 'conversation', 'message'),
           files
             ? JSON.stringify(
                 stripNul(
@@ -4471,6 +4489,7 @@ export class PgConversationRepository
             erasure_requested_at = COALESCE($5::bigint, s.erasure_requested_at),
             status = COALESCE($6, s.status),
             last_activity_at = COALESCE($7::timestamptz, s.last_activity_at),
+            active_run_id = CASE WHEN $3::text IS NULL THEN s.active_run_id END, -- bound: a harness run takes the chat
             updated_at = $8
           WHERE s.org_id = $1 AND s.id = $2::text`,
         [
@@ -4849,7 +4868,7 @@ export class PgConversationRepository
                 m.harness->'sourcesRead'->'recordIds' AS sources_read, coalesce(m.harness ? 'sourcesRead', false) AS has_sources_read,
                 m.harness->'sourceRemoved' AS source_removed, m.harness->'notFound' AS not_found, m.harness->'limits' AS limits, m.label_ver, m.provenance, m.harness->>'runId' AS run_id, m.in_reply_to
               FROM conversation.chat_messages m
-              WHERE m.org_id = $1 AND m.id = ANY($2::text[]) FOR UPDATE`,
+              WHERE m.org_id = $1 AND m.id = ANY($2::text[]) ORDER BY m.session_id, m.seq FOR UPDATE`,
             [k.orgId, rowList.slice(i, i + REDACT_PAGE)],
           );
           for (const r of rows) {
