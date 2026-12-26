@@ -36,6 +36,7 @@
  */
 import { opensTurnText } from '../../../libs/utils/turn-openers';
 import { appliedFiltersFor } from '../../../libs/utils/applied-filters';
+import type { ConnectionLimit } from '../../../libs/utils/connection-limit';
 import { withheldCitation } from '../../agent-harness/projection/citation-access';
 import { sharedNotFound } from '../../agent-harness/projection/audiences';
 import { LIVE_RECORD_ID_PREFIX } from '../../agent-harness/projection/citation-source';
@@ -249,12 +250,7 @@ export const beforeDeadline = async <T>(
   }
 };
 
-/** What a connected app (an OAuth app or a personal access token) may see. */
-export interface ConnectionLimit {
-  apps: string[];
-  recordGroups: string[];
-  records: string[];
-}
+export { connectionLimitOf } from '../../../libs/utils/connection-limit';
 
 /**
  * `connectionLimit`: the limit of the connected app the viewer reads through, `null` for none (a session, or an
@@ -278,28 +274,6 @@ export const viewerOf = (
   orgId: String(orgId),
   ...(connectionLimit !== undefined && { connectionLimit }),
 });
-
-const idList = (v: unknown): string[] =>
-  Array.isArray(v)
-    ? v.filter((i): i is string => typeof i === 'string' && i !== '')
-    : [];
-
-/**
- * The connected-app limit of an authenticated request's user: a personal access token's or an OAuth app's, `null`
- * when there is none. A limit of the wrong shape limits to nothing, never to everything.
- */
-export const connectionLimitOf = (user: unknown): ConnectionLimit | null => {
-  const u = user as
-    { knowledgeLimit?: unknown; oauthAppKnowledgeLimit?: unknown } | undefined;
-  const limit = u?.knowledgeLimit ?? u?.oauthAppKnowledgeLimit;
-  if (limit === undefined || limit === null) return null;
-  const l = (typeof limit === 'object' ? limit : {}) as Record<string, unknown>;
-  return {
-    apps: idList(l.apps),
-    recordGroups: idList(l.recordGroups),
-    records: idList(l.records),
-  };
-};
 
 /**
  * What the query service said about records and addresses. Kept across the
@@ -1385,9 +1359,47 @@ const recordsTold = (m: object): ReadonlySet<string> =>
     parseSourcesRead((m as { sourcesRead?: unknown }).sourcesRead)?.told ?? [],
   );
 
+/** The service agents an answer's label names. */
+const labelledAgents = (m: object): string[] => {
+  const agents = (
+    m as { provenance?: { direct?: { agents?: unknown } } | null }
+  ).provenance?.direct?.agents;
+  return (Array.isArray(agents) ? (agents as unknown[]) : []).flatMap(
+    (agent) => {
+      const { key, kind } = (agent ?? {}) as { key?: unknown; kind?: unknown };
+      return kind === 'service' && typeof key === 'string' && key !== ''
+        ? [key]
+        : [];
+    },
+  );
+};
+
+/** The service agents an answer's run may have read as: those its label names, else the one that answered, else its chat's. */
+export const readingAgentsOf = (
+  m: object,
+  chatAgentKey: string | undefined,
+): string[] => {
+  const labelled = labelledAgents(m);
+  if (labelled.length > 0) return labelled;
+  const { respondingAgentKey } = m as { respondingAgentKey?: unknown };
+  const key =
+    typeof respondingAgentKey === 'string' && respondingAgentKey !== ''
+      ? respondingAgentKey
+      : chatAgentKey;
+  return key === undefined ? [] : [key];
+};
+
+/**
+ * A copy of another person's answer whose label names what a service agent read as itself. One made before copies said so
+ * (`sourcesOfCopy`) keeps that word alone: what it read was the agent's.
+ */
+export const isCopyOfAgents = (m: object): boolean =>
+  (m as { copied?: unknown }).copied === true &&
+  (readAsServiceAgent(m)?.size ?? 0) > 0;
+
 /**
  * What an answer's own run read as a service agent, less what an earlier turn told it (`recordsTold`), which the agent may
- * never have been able to open, and less what the chat's askers brought themselves (theirs, not the agent's). A copy of another person's answer keeps no such mark: it is judged by its new owner's own access. A row of
+ * never have been able to open, and less what the chat's askers brought themselves (theirs, not the agent's). A copy of another person's answer says it apart (`sourcesOfCopy`). A row of
  * an agent's chat from before runs said whom they read as, or of a run that was stopped before it said what it read,
  * counts where it shows no source; where it shows one, the per-record view already judges it as its asker's.
  */
@@ -1397,21 +1409,9 @@ const ownAgentReads = (
   chat: AgentChatOf,
 ): AgentReads[] => {
   if (!isAnswer(m)) return [];
-  const row = m as ViewerMessage & {
-    respondingAgentKey?: unknown;
-    provenance?: { direct?: { agents?: unknown } } | null;
-  };
   const said =
     readAsAgent((m as { sourcesRead?: unknown }).sourcesRead) !== undefined;
-  const agents = row.provenance?.direct?.agents;
-  const labelled = (Array.isArray(agents) ? (agents as unknown[]) : []).flatMap(
-    (agent) => {
-      const { key, kind } = (agent ?? {}) as { key?: unknown; kind?: unknown };
-      return kind === 'service' && typeof key === 'string' && key !== ''
-        ? [key]
-        : [];
-    },
-  );
+  const labelled = labelledAgents(m);
   const isUntold = tellsNoReads(m);
   const isOlder =
     (chat.agentChat === true || isUntold) &&
@@ -1424,18 +1424,9 @@ const ownAgentReads = (
     (id) => !brought.has(id) && !told.has(id),
   );
   if (ids.length === 0) return [];
-  const chatAgent =
-    typeof row.respondingAgentKey === 'string' && row.respondingAgentKey !== ''
-      ? row.respondingAgentKey
-      : chat.agentKey;
   return [
     {
-      agents:
-        labelled.length > 0
-          ? labelled
-          : chatAgent === undefined
-            ? []
-            : [chatAgent],
+      agents: readingAgentsOf(m, chat.agentKey),
       ids,
       // A citation read as a bare id says nothing of its record: any of them may be the one shown.
       named:
@@ -1443,10 +1434,17 @@ const ownAgentReads = (
         (m.citations ?? []).some((c) => typeof citedDoc(c) === 'string')
           ? new Set(ids)
           : recordsShown(m),
-      unsaid: !said,
+      unsaid: !said && !isCopyOfAgents(m),
     },
   ];
 };
+
+/** Whether only its chat can say which agent may have read an answer's sources: neither the answer nor its label does. */
+export const needsChatAgent = (m: ViewerMessage): boolean =>
+  readingAgentsOf(m, undefined).length === 0 &&
+  (ownAgentReads(m, new Set(), { agentChat: true, agentKey: '?' }).length > 0 ||
+    parseSourcesGiven((m as { sourcesGiven?: unknown }).sourcesGiven)
+      ?.tooMany === true);
 
 /** `ownAgentReads`, and what the earlier answers its run was given read so (`SourcesGiven.asAgents`). */
 const agentReadsOf = (
@@ -1522,13 +1520,14 @@ interface Brought {
 const broughtPlaces = (
   rows: readonly ViewerMessage[],
   userId: string,
+  askedBy?: (message: ViewerMessage) => string,
   out: Brought = { byAny: new Map(), byViewer: new Map() },
 ): Brought => {
   for (const row of rows) {
     const place = seqOf(row) ?? Number.NEGATIVE_INFINITY;
     for (const [ids, places] of [
       [broughtByAsker([row]), out.byAny],
-      [broughtByAsker([row], userId), out.byViewer],
+      [broughtByAsker([row], userId, askedBy), out.byViewer],
     ] as const)
       for (const id of ids)
         places.set(id, Math.min(places.get(id) ?? place, place));
@@ -1543,6 +1542,7 @@ const broughtBefore = async (
   userId: string,
   rowsBefore: RowsBefore,
   deadline: number,
+  askedBy?: (message: ViewerMessage) => string,
 ): Promise<Brought | undefined> => {
   const out: Brought = { byAny: new Map(), byViewer: new Map() };
   let at = before;
@@ -1552,7 +1552,7 @@ const broughtBefore = async (
         deadline,
         rowsBefore(sessionId, at, CHAT_READ_ROWS),
       );
-      broughtPlaces(batch, userId, out);
+      broughtPlaces(batch, userId, askedBy, out);
       if (batch.length < CHAT_READ_ROWS) return out;
       at = Math.min(at, ...batch.map((row) => seqOf(row) ?? at));
     }
@@ -1601,12 +1601,23 @@ export const agentReadsCheck = async (
   ownerOf: (message: ViewerMessage) => string | undefined,
   opts: Pick<
     RedactOptions<ViewerMessage>,
-    'timeoutMs' | 'whole' | 'sessionId' | 'rowsBefore' | 'agentReadsCount'
+    | 'timeoutMs'
+    | 'whole'
+    | 'sessionId'
+    | 'rowsBefore'
+    | 'askedBy'
+    | 'agentReadsCount'
   > &
-    AgentChatOf & { known: Readable },
+    AgentChatOf & {
+      known: Readable;
+      /** The chat a row of another chat than the one read is in, for rows of many chats; undefined for the chat read. */
+      chatOfRow?: (message: ViewerMessage) => AgentChatOf | undefined;
+    },
 ): Promise<ReadonlyMap<ViewerMessage, HiddenMarker>> => {
+  const agentChatOf = (m: ViewerMessage): AgentChatOf =>
+    opts.chatOfRow?.(m) ?? opts;
   const out = new Map<ViewerMessage, HiddenMarker>();
-  const places = broughtPlaces(rows, viewer.userId);
+  const places = broughtPlaces(rows, viewer.userId, opts.askedBy);
   const placeOf = (m: ViewerMessage): number =>
     seqOf(m) ?? Number.MAX_SAFE_INTEGER;
   // What a later question brings says nothing of an answer already given.
@@ -1614,13 +1625,27 @@ export const agentReadsCheck = async (
     (places.byAny.get(id) ?? Number.POSITIVE_INFINITY) <= placeOf(m);
   const reads = new Map(
     rows.flatMap((m) => {
-      const of = agentReadsOf(m, new Set(), opts);
+      const of = agentReadsOf(m, new Set(), agentChatOf(m));
       return of.length === 0 ? [] : [[m, of] as const];
     }),
   );
-  if (reads.size === 0) return out;
+  // Of a model's history `ownerOf` says less than `askedBy` does: a row that names nobody is the chat owner's.
   const isOwn = (m: ViewerMessage): boolean =>
-    !isAnothers(m, viewer.userId, ownerOf(m));
+    !isAnothers(m, viewer.userId, ownerOf(m)) &&
+    (opts.askedBy?.(m) ?? viewer.userId) === viewer.userId;
+  // Given more than could be kept, what an agent read is not named (`SourcesGiven.tooMany`): its asker is judged by the
+  // chat's earlier answers, and anyone else can't be told.
+  const unknown = new Set(
+    rows.filter(
+      (m) =>
+        isAnswer(m) &&
+        !isOwn(m) &&
+        readingAgentsOf(m, agentChatOf(m).agentKey).length > 0 &&
+        parseSourcesGiven((m as { sourcesGiven?: unknown }).sourcesGiven)
+          ?.tooMany === true,
+    ),
+  );
+  if (reads.size === 0 && unknown.size === 0) return out;
   /** Whether an id of the viewer's own answer is what they brought themself: theirs alone to open. */
   const isViewersOwn = (m: ViewerMessage, id: string): boolean =>
     isOwn(m) &&
@@ -1659,7 +1684,6 @@ export const agentReadsCheck = async (
   for (const { validUntil } of byAgent.values())
     if (validUntil !== undefined)
       known.validUntil = Math.min(known.validUntil ?? validUntil, validUntil);
-  const unknown = new Set<ViewerMessage>();
   /** Whether an id no one it was asked for can open counts: for the asker, a deleted one only where the answer shows it. */
   const counts = (
     m: ViewerMessage,
@@ -1755,8 +1779,8 @@ export const agentReadsCheck = async (
           lookBack(sessionId, { m, r, id, isOpen: true });
         continue;
       }
+      // Read as an agent nothing names: no one can be asked, now or later, so it is closed.
       const isSettled =
-        answers.length > 0 &&
         answers.every((a) => a?.asked.has(`i:${id}`) === true) &&
         (!isViewers || isOpenToViewer(m, id) === false);
       const isDeleted = answers.some((a) => a?.deleted?.has(id) === true);
@@ -1776,6 +1800,7 @@ export const agentReadsCheck = async (
         viewer.userId,
         opts.rowsBefore ?? storedRowsBefore(viewer.orgId),
         deadline,
+        opts.askedBy,
       );
       if (theirs === undefined) {
         for (const { m } of closed) unknown.add(m);
@@ -2005,7 +2030,11 @@ export const redactMessagesFor = async <M extends ViewerMessage>(
   };
 
   // What the viewer's own answer that shows no source is judged by (`readUnshown`).
-  const fromAsker = broughtByAsker(messages, viewer.userId);
+  const fromAsker = broughtByAsker(
+    messages,
+    viewer.userId,
+    opts.askedBy as ((message: ViewerMessage) => string) | undefined,
+  );
   const unshownOf = (m: M): string[] =>
     isOthers(m)
       ? []
@@ -2280,7 +2309,10 @@ export const redactMessagesFor = async <M extends ViewerMessage>(
           : all,
       );
       addTo(namedDeps, { ...named, denied: named.denied || all.denied });
-      if ((actorNamedBy(m) ?? viewer.userId) === viewer.userId)
+      if (
+        (opts.askedBy?.(m) ?? actorNamedBy(m) ?? viewer.userId) ===
+        viewer.userId
+      )
         for (const id of [...named.ids, ...named.filters]) brought.add(id);
     }
     turnOf.push(turn);
@@ -2355,7 +2387,9 @@ export const redactMessagesFor = async <M extends ViewerMessage>(
     if (named && ofAnother(m))
       own.ids.push(...(turnDeps[t]?.filters ?? []).filter(pickedAndDeleted));
     const strict = judgedBy(m, t, own, (named ? namedDeps : turnDeps)[t]);
-    const read = strict === ANSWER_LOST ? readAgain(m) : undefined;
+    // Also when a source it was not given could not be checked: all that its run did read is checked on its own.
+    const read =
+      strict !== null && strict !== ANSWER_DELETED ? readAgain(m) : undefined;
     const again = againDeps[t];
     return read === undefined || again === undefined
       ? strict
@@ -3520,7 +3554,11 @@ export const leftOutOfHistory = async <M extends ViewerMessage>(
     agentKey?: string;
   },
 ): Promise<HistoryCut> => {
-  const brought = broughtByAsker(rows, viewer.userId);
+  const brought = broughtByAsker(
+    rows,
+    viewer.userId,
+    opts.askedBy as ((row: ViewerMessage) => string) | undefined,
+  );
   const broughtByAny = broughtByAsker(rows);
   const asAgent = new Set(
     rows.flatMap((row) => [...(readAsAgentBy(row, brought) ?? [])]),
@@ -3708,9 +3746,9 @@ export const askerOf = (
 const namingOwner = <M extends ViewerMessage>(
   rows: M[],
   userId: string,
-  ownerId: string | undefined,
+  ownerId: string,
 ): M[] =>
-  ownerId === undefined || ownerId === userId
+  ownerId === userId
     ? rows
     : rows.map((m) =>
         actorNamedBy(m) === undefined ? { ...m, requestedBy: ownerId } : m,
@@ -3730,18 +3768,18 @@ export const historyForModel = async <M extends ViewerMessage>(
   viewer: Viewer,
   stored: M[],
   known: Readable = newReadable(),
+  /** Every caller says both: left out, they would read as no agent's chat, or as the reader's own. */
   chatOf: {
-    /** The agent whose chat it is (`RedactOptions.agentKey`). */
-    agentKey?: string;
-    /** The chat's owner, whose a row that names nobody is; the viewer, by default. */
-    ownerId?: string;
-  } = {},
+    /** The agent whose chat it is (`RedactOptions.agentKey`), or that there is none. */
+    agentKey: string | undefined;
+    /** The chat's owner, whose a row that names nobody is. */
+    ownerId: string;
+  },
 ): Promise<M[]> => {
   const until = Date.now() + HISTORY_CHECK_TIMEOUT_MS;
   const { ownerId, ...chat } = chatOf;
   const messages = namingOwner(stored, viewer.userId, ownerId);
-  const askedBy = (m: M): string =>
-    askerOf(m, viewer.userId, ownerId ?? viewer.userId);
+  const askedBy = (m: M): string => askerOf(m, viewer.userId, ownerId);
   const seen = await redactMessagesFor(
     appConfig,
     viewer,
@@ -3829,7 +3867,9 @@ export const sourcesGivenBy = async (
     );
     for (const doc of docs) if (doc._id) metas.set(doc._id, doc.metadata);
   }
-  const brought = broughtByAsker(rows, viewer.userId);
+  const brought = broughtByAsker(rows, viewer.userId, (m) =>
+    askerOf(m, viewer.userId, opts.ownerId ?? viewer.userId),
+  );
   const broughtByAny = broughtByAsker(rows);
   const isTold = new Set(answers);
   // The files of every question the model gets, also one whose answer it doesn't.
@@ -4474,15 +4514,16 @@ export const namesAllItRead = (row: object): boolean => {
 /**
  * What the askers of `rows` brought to the chat themselves, with @ or as a file, a file sent while a run worked included
  * (kept only among its answer's parts): it counts whoever a later run read it as. With `userId`, only what that person
- * brought; a row that names nobody counts as theirs.
+ * brought; a row that names nobody counts as theirs, unless `askedBy` says whose it is.
  */
 export const broughtByAsker = (
   rows: readonly ViewerMessage[],
   userId?: string,
+  askedBy: (message: ViewerMessage) => string | undefined = actorNamedBy,
 ): ReadonlySet<string> =>
   new Set(
     rows.flatMap((m) => {
-      if (userId !== undefined && (actorNamedBy(m) ?? userId) !== userId)
+      if (userId !== undefined && (askedBy(m) ?? userId) !== userId)
         return [];
       return [
         ...(m.parts ?? []).flatMap((part) =>
