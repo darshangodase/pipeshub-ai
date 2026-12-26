@@ -65678,7 +65678,8 @@ paths:
             no results are shown. ..."): try again, or narrow it with filters.
             Also returned when the embedding model's provider is limiting
             requests, or the model took too long to respond: try again later.
-            Also returned when that provider refused the request: the message
+            Also returned when that provider refused the request, or when the
+            embedding model is unavailable: the message
             says what to check. Also returned when
             storage could not read any of the matching documents ("The matching
             documents couldn't be read from storage just now, so no results are
@@ -65903,7 +65904,8 @@ paths:
             also carries `accessNotices` with the code `check_unavailable`, and no results are shown.
 
             Also returned when the embedding model's provider is limiting requests, or the model took too long to respond: try again later.
-            Also returned when that provider refused the request: the message says what to check.
+            Also returned when that provider refused the request, or when the embedding model is
+            unavailable: the message says what to check.
             Also returned when storage could not read any of the matching documents (an outage, not
             "nothing matched"). When it could read some, the answer is a `200` whose `searchIncomplete`
             and `message` say the results are incomplete. A search run in parts (a filter naming more
