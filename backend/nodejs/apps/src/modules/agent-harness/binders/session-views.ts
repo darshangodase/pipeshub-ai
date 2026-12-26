@@ -26,7 +26,10 @@ import { RunActivityService } from '../application/run-activity-service';
 import { RunContentService } from '../application/run-content-service';
 import { RunFollowupsService } from '../application/run-followups-service';
 import { RunTimelineService } from '../application/run-timeline-service';
-import { SessionInteractionService } from '../application/session-interactions';
+import {
+  SessionInteractionService,
+  type SessionInteractionServiceOptions,
+} from '../application/session-interactions';
 import { SessionRunService } from '../application/session-run-service';
 import { SharedArtifactService } from '../application/shared-artifacts';
 import { SharedCitationService } from '../application/shared-citations';
@@ -34,12 +37,15 @@ import { WorkspaceService } from '../application/workspace-service';
 import { createSessionRunLookup } from '../../../libs/repositories/agent-harness/session-erasure';
 import { createJournalRecordIndex } from '../../../libs/repositories/agent-harness/journal-record-index';
 import type { ErasureJobStore } from '../ports/session-erasure';
+import type { RunAdmissionStore } from '../domain/admission';
+import { HistoryUncheckedError } from '../domain/errors';
 import type { ExecutionStore } from '../ports/execution-store';
 import { RunStreamService } from '../projection/stream-service';
 import { RunSpendReader } from '../application/run-spend';
 import type { interfaces } from 'inversify';
 import { boundOrNull, HarnessBinder, ownRunViewsOf } from './context';
 import {
+  AGENT_HARNESS_ADMISSION_STORE,
   AGENT_HARNESS_APPROVAL_QUEUE,
   AGENT_HARNESS_APPROVAL_QUEUE_REACH,
   AGENT_HARNESS_APPROVAL_RULES,
@@ -168,6 +174,48 @@ export const bindApprovers: HarnessBinder = ({ container, dependencies }) => {
     .toConstantValue(dependencies.approvers ?? actorOnlyApprovers);
 };
 
+/**
+ * The check of what a run was given of its chat, before a decision sets it going. With its actor's credential, the
+ * other participants' answers pass by the rule its admission held them to (`SharedCitationService.passingAnswers`).
+ */
+const recheckHistoryWith =
+  (
+    container: interfaces.Container,
+    executions: ExecutionService,
+  ): NonNullable<SessionInteractionServiceOptions['recheckHistory']> =>
+  (run, authorization) =>
+    executions.recheckHistory(
+      run.orgId,
+      run.runId,
+      authorization === undefined
+        ? undefined
+        : async (runIds) => {
+            const given = new Set(runIds);
+            const labelled = await container
+              .get<RunAdmissionStore>(AGENT_HARNESS_ADMISSION_STORE)
+              .labelledTurns?.(run.orgId, run.sessionId, run.actorId);
+            const check = { isAnswered: true };
+            const passed = await container
+              .get<SharedCitationService>(AGENT_HARNESS_SHARED_CITATIONS)
+              .passingAnswers(
+                {
+                  authorization,
+                  orgId: run.orgId,
+                  userId: run.actorId,
+                  sessionId: run.sessionId,
+                  runId: run.runId,
+                  surface: 'approval',
+                },
+                (labelled ?? []).filter(({ id }) => given.has(id)),
+                () => {
+                  check.isAnswered = false;
+                },
+              );
+            if (!check.isAnswered) throw new HistoryUncheckedError();
+            return runIds.every((runId) => passed.has(runId));
+          },
+    );
+
 export const bindInteractions: HarnessBinder = ({
   container,
   dependencies,
@@ -220,6 +268,7 @@ export const bindInteractions: HarnessBinder = ({
             AGENT_HARNESS_APPROVERS,
           ),
           logger,
+          recheckHistory: recheckHistoryWith(context.container, executions),
           ...rulesOf(context.container),
           ...toolRulesOf(context.container, dependencies.toolRules),
         });
