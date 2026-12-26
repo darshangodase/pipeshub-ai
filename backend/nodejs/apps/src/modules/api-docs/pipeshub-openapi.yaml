@@ -16864,7 +16864,8 @@ components:
             agent the reader can't use; `stopped`, its asker stopped it before
             anything recorded what it used; `deleted`, every source it used itself that
             the reader can't open was deleted (an earlier answer it built on may be
-            hidden from them too).
+            hidden from them too). On the reader's own answer `deleted` is
+            said only when nothing else hides it.
     RedactedSource:
       type: object
       additionalProperties: false
