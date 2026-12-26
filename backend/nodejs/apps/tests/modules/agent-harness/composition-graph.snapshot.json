@@ -4605,6 +4605,12 @@
     "warn": "function"
    },
    "newId": "function",
+   "othersTurns": {
+    "class": "Object",
+    "judged": "number",
+    "timeoutMs": "number",
+    "visible": "number"
+   },
    "placement": "undefined",
    "policy": {
     "class": "AdmissionPipeline",
@@ -15378,6 +15384,7 @@
       "engineChoices": "fake:codingEnginePreferences",
       "jobs": "MongoPrincipalErasureJobs",
       "logger": "fake:logger",
+      "members": "null",
       "orgSteps": "ImmediateOrgErasureSteps",
       "ownerWorkspaces": "WorkspaceService",
       "recorder": "SessionParticipantJournal",
@@ -16305,6 +16312,12 @@
    },
    "logger": "fake:logger",
    "newId": "function",
+   "othersTurns": {
+    "class": "Object",
+    "judged": "number",
+    "timeoutMs": "number",
+    "visible": "number"
+   },
    "placement": "undefined",
    "policy": {
     "class": "AdmissionPipeline",

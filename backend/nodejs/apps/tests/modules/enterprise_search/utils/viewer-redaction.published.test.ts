@@ -27,6 +27,7 @@ const DANA = 'd00000000000000000000001'
 const CAROL = 'c00000000000000000000002'
 const LOST = { redacted: true, reason: 'no_longer_accessible' }
 const UNCONFIRMED = { redacted: true, reason: 'access_check_unavailable' }
+const UNNAMED = { redacted: true, reason: 'sources_not_known' }
 const NONE = { recordIds: [], complete: true }
 const FROM_1 = { recordIds: ['rec-1'], complete: true }
 
@@ -99,9 +100,13 @@ describe('an answer made from a record published to its asker', () => {
     const rows = await view(DANA, mine, ask(1), answer(2, cited), ask(3), answer(4))
     expect(hiddenIn(rows)).to.deep.equal([undefined, UNCONFIRMED, undefined, UNCONFIRMED])
     expect([...(mine.unconfirmable ?? [])]).to.deep.equal([])
+    const askers = settled()
+    expect(hiddenIn(await view(DANA, askers, ask(1), answer(2, { sourcesGiven: { recordIds: [], complete: false } })))).to.deep.equal([undefined, UNCONFIRMED])
+    expect([...(askers.unconfirmable ?? [])]).to.deep.equal(['a2'])
+    // Another reader is told so for good, which nobody asks about again.
     const others = settled()
-    expect(hiddenIn(await view(CAROL, others, ask(1), answer(2, { sourcesRead: { recordIds: [], complete: false } })))).to.deep.equal([undefined, UNCONFIRMED])
-    expect([...(others.unconfirmable ?? [])]).to.deep.equal(['a2'])
+    expect(hiddenIn(await view(CAROL, others, ask(1), answer(2, { sourcesRead: { recordIds: [], complete: false } })))).to.deep.equal([undefined, UNNAMED])
+    expect([...(others.unconfirmable ?? [])]).to.deep.equal([])
   })
 
   it('their model is told their own answers, and nobody else’s', async () => {
