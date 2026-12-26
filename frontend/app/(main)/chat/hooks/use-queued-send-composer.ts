@@ -9,42 +9,46 @@ type GiveText = (text: string, toEdit?: boolean) => void;
 
 /**
  * Ties the composer's box to the slot: a text given back (an edited queued question, a refused send) goes to the box
- * with its files, and the slot knows whether the box holds text, so a queued question is edited only into an empty one.
- * Queued questions never sit in the box. Texts given back to the paired slot come into this box too.
+ * with its files, and the slot knows whether the box holds text, so a queued question is edited only into an empty one
+ * that is free. Queued questions never sit in the box. Texts given back to the paired slot come into this box too.
+ * While `paused` (the box holds an earlier question being edited) a text given back waits on its slot.
  */
 export function useQueuedSendComposer(
   slotId: string | null | undefined,
   text: string,
   giveText: GiveText,
   giveFiles?: (files: AttachmentRef[]) => void,
+  paused = false,
 ): void {
-  const hasText = text.trim().length > 0;
+  // An edit holds the box also while its text is empty: a second question given back would replace the one that waits.
+  const hasText = paused || text.trim().length > 0;
   useEffect(() => {
     if (slotId && useChatStore.getState().slots[slotId]) useChatStore.getState().updateSlot(slotId, { composerHasText: hasText });
   }, [slotId, hasText]);
 
   const pairedId = useChatStore((s) => (slotId ? chatExtension.queue.pairedSlotId(s.slots, slotId) : null));
-  useRestoredText(slotId, giveText, giveFiles);
-  useRestoredText(pairedId, giveText, giveFiles);
+  useRestoredText(slotId, giveText, giveFiles, paused);
+  useRestoredText(pairedId, giveText, giveFiles, paused);
 }
 
 /** One slot's text for the box, taken once. */
 function useRestoredText(
   slotId: string | null | undefined,
   giveText: GiveText,
-  giveFiles?: (files: AttachmentRef[]) => void,
+  giveFiles: ((files: AttachmentRef[]) => void) | undefined,
+  paused: boolean,
 ): void {
   const restore = useChatStore((s) => (slotId ? s.slots[slotId]?.composerRestore ?? null : null));
 
   useEffect(() => {
-    if (!slotId || restore === null) return;
+    if (!slotId || restore === null || paused) return;
     const { composerRestore: given, composerRestoreFiles: files, composerRestoreToEdit: toEdit } = useChatStore.getState().slots[slotId] ?? {};
     if (given == null) return;
     if (toEdit) giveText(given, true);
     else giveText(given);
     if (files) giveFiles?.(files);
     useChatStore.getState().updateSlot(slotId, { composerRestore: null, composerRestoreFiles: null, composerRestoreToEdit: false });
-  }, [slotId, restore, giveText, giveFiles]);
+  }, [slotId, restore, giveText, giveFiles, paused]);
 }
 
 const opensWith = (text: string, lines: string): boolean => text === lines || text.startsWith(`${lines}\n`);

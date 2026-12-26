@@ -59,6 +59,7 @@ const {
   clearQueue,
   dropQueuedFor,
   editQueued,
+  giveBackWithFiles,
   heldSendsOf,
   keepHeldQuestion,
   keepHeldSends,
@@ -191,8 +192,17 @@ describe('a question the setup card lets go of', () => {
     expect(queueOf(slot(slotId))).toHaveLength(MAX_QUEUED_SENDS + 1);
     expect(queueOf(slot(slotId))[0]).toMatchObject({ query: 'held', attachments, mentionIds: ['kb-1'] });
     expect(queueOf(slot(slotId))[0].failed).toBeTruthy();
-    keepHeldSends('conv-1', queueOf(slot(slotId)));
     expect(heldSendsOf('conv-1')).toHaveLength(MAX_QUEUED_SENDS + 1);
+  });
+});
+
+describe('given back while another chat is in front', () => {
+  it('a question with files is in the copy the tab keeps', () => {
+    const slotId = streamingChat();
+    useChatStore.setState({ activeSlotId: useChatStore.getState().createSlot('conv-other') });
+    giveBackWithFiles(slotId, { query: 'mine', attachments: [FILE] }, 'Not sent.');
+    expect(heldSendsOf('conv-1')).toMatchObject([{ query: 'mine', attachments: [FILE], failed: 'Not sent.' }]);
+    expect(heldSendsOf('conv-other')).toEqual([]);
   });
 });
 
@@ -496,5 +506,13 @@ describe('the box', () => {
     });
     expect(result.current).toBe(shows);
     expect(slot(slotId).composerRestore).toBeNull();
+  });
+
+  it('is not free for a queued question while an earlier one is edited in it, also with its text cleared', () => {
+    const slotId = streamingChat();
+    const hook = renderHook(({ paused }) => useQueuedSendComposer(slotId, '', vi.fn(), undefined, paused), { initialProps: { paused: true } });
+    expect(slot(slotId).composerHasText).toBe(true);
+    hook.rerender({ paused: false });
+    expect(slot(slotId).composerHasText).toBe(false);
   });
 });

@@ -5,7 +5,9 @@ import type { HeldQuestion } from '@/lib/store/setup-required-store';
 import { useChatStore } from '@/app/(main)/chat/store';
 import type { ChatSlot, QueuedSend, StreamChatRequest } from '@/app/(main)/chat/types';
 import { toast } from '@/lib/store/toast-store';
+import { keepUnsent } from './composer-draft';
 import { getCurrentUserId } from './current-user-id';
+import { draftKeyOfSlot } from './draft-key-of-slot';
 
 /*
  * The questions queue: a question asked while the chat is busy waits its turn instead of being refused, several of
@@ -58,6 +60,18 @@ function setQueue(slotId: string, queue: QueuedSend[]): void {
 function boxSlotOf(slotId: string): string {
   const { activeSlotId, slots } = useChatStore.getState();
   return activeSlotId && chatExtension.queue.pairedSlotId(slots, slotId) === activeSlotId ? activeSlotId : slotId;
+}
+
+/**
+ * A text goes back to the box of the chat it was written in. While another chat is in front nobody saves that chat's
+ * draft, so the text is kept with the stored one too and a reload does not lose it; the box takes it once.
+ */
+export function giveBackText(slotId: string, text: string): void {
+  const { activeSlotId, slots, updateSlot } = useChatStore.getState();
+  updateSlot(slotId, { composerRestore: text });
+  const slot = slots[slotId];
+  const key = slotId !== activeSlotId && slot?.convId ? draftKeyOfSlot(slot) : null;
+  if (key) keepUnsent(key, text);
 }
 
 function newQueuedId(): string {
@@ -190,20 +204,31 @@ export function retryQueued(slotId: string, id: string): void {
   );
 }
 
+/** A question that could not go waits first in line above the box, with its files, even when the queue is full. */
+export function giveBackWithFiles(slotId: string, message: QueuedMessage, failed?: string): void {
+  const { query, attachments, mentionIds, requestExtras, turn } = message;
+  requeueFirst(
+    slotId,
+    {
+      query,
+      ...(attachments?.length ? { attachments } : {}),
+      ...(mentionIds?.length ? { mentionIds } : {}),
+      ...(requestExtras ? { requestExtras } : {}),
+      ...(turn ? { turn } : {}),
+      clientMessageId: newQueuedId(),
+      queuedAt: Date.now(),
+    },
+    failed,
+  );
+}
+
 /**
  * A question the setup card lets go of waits above the box, with its files, instead of being lost: first in line,
  * since it was asked before what waits, and even when the queue is full.
  */
 export function keepHeldQuestion({ slotId, question, attachments, mentionIds, turn }: HeldQuestion): void {
   if (!slotOf(slotId)) return;
-  requeueFirst(slotId, {
-    query: question,
-    ...(attachments?.length ? { attachments } : {}),
-    ...(mentionIds?.length ? { mentionIds } : {}),
-    ...(turn ? { turn } : {}),
-    clientMessageId: newQueuedId(),
-    queuedAt: Date.now(),
-  });
+  giveBackWithFiles(slotId, { query: question, attachments, mentionIds, turn });
   holdQueue(slotId);
 }
 

@@ -13779,6 +13779,7 @@
        "class": "MemoryService",
        "access": "SharedCitationService",
        "actors": "fake:schedules.actors",
+       "chats": "fake:sessions",
        "choices": "undefined",
        "journal": "ExecutionService",
        "logger": "fake:logger",
@@ -14234,6 +14235,7 @@
     "records": "fake:recordAccess"
    },
    "actors": "fake:schedules.actors",
+   "chats": "fake:sessions",
    "choices": "undefined",
    "journal": {
     "class": "ExecutionService",
@@ -17785,6 +17787,7 @@
    },
    "liveBus": "fake:liveBus",
    "logger": "fake:logger",
+   "ownBrought": "function",
    "ownRuns": {
     "class": "OwnRunViews",
     "check": "function",
@@ -17793,6 +17796,7 @@
      "get": "function"
     }
    },
+   "ownSources": "function",
    "runJournal": {
     "class": "RunJournalReader",
     "bytes": "number",
