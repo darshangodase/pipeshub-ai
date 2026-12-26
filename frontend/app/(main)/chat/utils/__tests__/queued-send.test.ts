@@ -59,10 +59,12 @@ const {
   clearQueue,
   dropQueuedFor,
   editQueued,
+  giveBackText,
   giveBackWithFiles,
   heldSendsOf,
   keepHeldQuestion,
   keepHeldSends,
+  leaveForBox,
   queueForReturn,
   queueOf,
   queueSend,
@@ -514,5 +516,27 @@ describe('the box', () => {
     expect(slot(slotId).composerHasText).toBe(true);
     hook.rerender({ paused: false });
     expect(slot(slotId).composerHasText).toBe(false);
+  });
+
+  it.each(['', 'first question\n'])('takes every question given back while an earlier one is edited in it, once the edit is over: %j', (held) => {
+    const slotId = streamingChat();
+    const giveFiles = vi.fn();
+    const hook = renderHook(
+      ({ paused }) => {
+        const [text, setText] = useState(`${held}typed before`);
+        useQueuedSendComposer(slotId, text, useGiveBack(text, setText, false), giveFiles, paused);
+        return text;
+      },
+      { initialProps: { paused: true } },
+    );
+    act(() => giveBackText(slotId, 'first question'));
+    act(() => leaveForBox(slotId, { query: 'second question', attachments: [FILE] }));
+    act(() => giveBackText(slotId, 'third question'));
+    expect(hook.result.current).toBe(`${held}typed before`);
+    expect(giveFiles).not.toHaveBeenCalled();
+    hook.rerender({ paused: false });
+    expect(hook.result.current).toBe('first question\nsecond question\nthird question\ntyped before');
+    expect(giveFiles.mock.calls).toEqual([[[FILE]]]);
+    expect(slot(slotId)).toMatchObject({ composerRestore: null, composerRestoreFiles: null });
   });
 });

@@ -3,6 +3,7 @@ import { chatExtension } from '@/config';
 import { useChatStore } from '@/app/(main)/chat/store';
 import type { AttachmentRef } from '@/app/(main)/chat/types';
 import { holds, onLines } from '@/app/(main)/chat/utils/composer-draft';
+import { showsBox, textsForBox } from '@/app/(main)/chat/utils/queued-send';
 
 /** `toEdit`: the person took it back to change it. */
 type GiveText = (text: string, toEdit?: boolean) => void;
@@ -26,6 +27,8 @@ export function useQueuedSendComposer(
     if (slotId && useChatStore.getState().slots[slotId]) useChatStore.getState().updateSlot(slotId, { composerHasText: hasText });
   }, [slotId, hasText]);
 
+  useEffect(() => (slotId ? showsBox(slotId) : undefined), [slotId]);
+
   const pairedId = useChatStore((s) => (slotId ? chatExtension.queue.pairedSlotId(s.slots, slotId) : null));
   useRestoredText(slotId, giveText, giveFiles, paused);
   useRestoredText(pairedId, giveText, giveFiles, paused);
@@ -42,12 +45,19 @@ function useRestoredText(
 
   useEffect(() => {
     if (!slotId || restore === null || paused) return;
-    const { composerRestore: given, composerRestoreFiles: files, composerRestoreToEdit: toEdit } = useChatStore.getState().slots[slotId] ?? {};
-    if (given == null) return;
-    if (toEdit) giveText(given, true);
-    else giveText(given);
-    if (files) giveFiles?.(files);
-    useChatStore.getState().updateSlot(slotId, { composerRestore: null, composerRestoreFiles: null, composerRestoreToEdit: false });
+    const slot = useChatStore.getState().slots[slotId];
+    if (slot?.composerRestore == null) return;
+    for (const given of textsForBox(slot)) {
+      if (slot.composerRestoreToEdit) giveText(given, true);
+      else giveText(given);
+    }
+    if (slot.composerRestoreFiles) giveFiles?.(slot.composerRestoreFiles);
+    useChatStore.getState().updateSlot(slotId, {
+      composerRestore: null,
+      composerRestoreTexts: undefined,
+      composerRestoreFiles: null,
+      composerRestoreToEdit: false,
+    });
   }, [slotId, restore, giveText, giveFiles, paused]);
 }
 

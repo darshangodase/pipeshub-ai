@@ -5,7 +5,7 @@ import type { HeldQuestion } from '@/lib/store/setup-required-store';
 import { useChatStore } from '@/app/(main)/chat/store';
 import type { ChatSlot, QueuedSend, StreamChatRequest } from '@/app/(main)/chat/types';
 import { toast } from '@/lib/store/toast-store';
-import { keepUnsent } from './composer-draft';
+import { keepUnsent, onLines } from './composer-draft';
 import { getCurrentUserId } from './current-user-id';
 import { draftKeyOfSlot } from './draft-key-of-slot';
 
@@ -63,15 +63,55 @@ function boxSlotOf(slotId: string): string {
 }
 
 /**
- * A text goes back to the box of the chat it was written in. While another chat is in front nobody saves that chat's
+ * Leaves a question that did not go for a slot's box, its text and its files, after any that still waits for it: while
+ * an edit is open the box takes none. `toEdit`: the person took it back to change it.
+ */
+export function leaveForBox(
+  slotId: string,
+  { query, attachments = [] }: Pick<QueuedSend, 'query' | 'attachments'>,
+  toEdit = false,
+): void {
+  const { slots, updateSlot } = useChatStore.getState();
+  const slot = slots[slotId];
+  const texts = [...new Set([...textsForBox(slot), query])];
+  const files = [...(slot?.composerRestoreFiles ?? []), ...attachments];
+  updateSlot(slotId, {
+    composerRestore: onLines(...texts),
+    composerRestoreTexts: texts,
+    composerRestoreFiles: files.length > 0 ? files : null,
+    composerRestoreToEdit: toEdit,
+  });
+}
+
+/** The texts that wait for a slot's box, oldest first. One left there as a whole (`composerRestore` alone) is one text. */
+export function textsForBox(slot: ChatSlot | undefined): string[] {
+  const joined = slot?.composerRestore;
+  if (!joined) return [];
+  const texts = slot.composerRestoreTexts ?? [];
+  return onLines(...texts) === joined ? texts : [joined];
+}
+
+/** The slots whose box is on the page: a chat stays the active one when its page is left. */
+const boxesShown = new Set<string>();
+
+/** Says that a slot's box is on the page, until the returned call. */
+export function showsBox(slotId: string): () => void {
+  boxesShown.add(slotId);
+  return () => void boxesShown.delete(slotId);
+}
+
+/**
+ * A text goes back to the box of the chat it was written in. While its box is not on the page nobody saves that chat's
  * draft, so the text is kept with the stored one too and a reload does not lose it; the box takes it once.
  */
 export function giveBackText(slotId: string, text: string): void {
-  const { activeSlotId, slots, updateSlot } = useChatStore.getState();
-  updateSlot(slotId, { composerRestore: text });
+  const { activeSlotId, slots } = useChatStore.getState();
+  leaveForBox(slotId, { query: text });
   const slot = slots[slotId];
-  const key = slotId !== activeSlotId && slot?.convId ? draftKeyOfSlot(slot) : null;
-  if (key) keepUnsent(key, text);
+  if ((slotId === activeSlotId && boxesShown.has(slotId)) || !slot?.convId) return;
+  const key = draftKeyOfSlot(slot);
+  // Given back while the box was there for an edit, an earlier text is not in the draft yet: it joins it first.
+  if (key) for (const kept of [...textsForBox(slot), text]) keepUnsent(key, kept);
 }
 
 function newQueuedId(): string {
@@ -126,7 +166,7 @@ export function queueSend(slotId: string, message: QueuedMessage): boolean {
   const slot = slotOf(slotId);
   if (!slot) return false;
   if (queuedWithPair(slotId) >= MAX_QUEUED_SENDS) {
-    useChatStore.getState().updateSlot(boxSlotOf(slotId), { composerRestore: message.query });
+    leaveForBox(boxSlotOf(slotId), { query: message.query });
     toast.error(i18n.t('chat.queue.full', { count: MAX_QUEUED_SENDS }));
     return false;
   }
@@ -232,12 +272,6 @@ export function keepHeldQuestion({ slotId, question, attachments, mentionIds, tu
   holdQueue(slotId);
 }
 
-/** A question that did not go returns to the box: its text, and its files. */
-export const toBoxFields = ({ query, attachments }: Pick<QueuedSend, 'query' | 'attachments'>): Partial<ChatSlot> => ({
-  composerRestore: query,
-  composerRestoreFiles: attachments?.length ? attachments : null,
-});
-
 /** Takes the question out of the queue and gives it back to the box, which the caller has checked is empty. */
 export function editQueued(slotId: string, id: string): void {
   const slot = slotOf(slotId);
@@ -245,7 +279,7 @@ export function editQueued(slotId: string, id: string): void {
   if (!slot || !item) return;
   removeQueued(slotId, id);
   chatExtension.queue.toBox(slot, item);
-  useChatStore.getState().updateSlot(boxSlotOf(slotId), { ...toBoxFields(item), composerRestoreToEdit: true });
+  leaveForBox(boxSlotOf(slotId), item, true);
 }
 
 export function clearQueue(slotId: string): void {
