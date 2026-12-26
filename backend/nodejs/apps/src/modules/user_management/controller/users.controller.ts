@@ -305,6 +305,17 @@ interface InviteGrant {
   newUsers: UserDto[];
 }
 
+/** Why a member's invite leaves a removed person out: only an admin removes people, so only an admin brings them back. */
+export const RESTORE_NEEDS_ADMIN =
+  'Only an admin can bring back a person who was removed. Ask an admin to invite them.';
+
+/** One reason for the addresses an invite refused: each of those given, once. */
+export const refusedBecause = (
+  ...reasons: (string | undefined)[]
+): string | undefined =>
+  [...new Set(reasons.filter((reason) => reason !== undefined))].join(' ') ||
+  undefined;
+
 export interface InviteResult {
   invited: number;
   restored: number;
@@ -2559,6 +2570,8 @@ export class UserController {
         req.user?.fullName,
         org,
         inviteRole,
+        String(req.user.userId),
+        () => isUserOrgAdmin(String(req.user?.userId), String(orgId)),
       );
 
       if (
@@ -2581,7 +2594,7 @@ export class UserController {
         );
         // A count, never the addresses: this message is logged.
         if (result.refusedReason !== undefined)
-          failure.message += ` Not added for lack of seats: ${String(result.refused.length)}. ${result.refusedReason}`;
+          failure.message += ` Not added: ${String(result.refused.length)}. ${result.refusedReason}`;
         throw failure;
       }
 
@@ -2763,6 +2776,9 @@ export class UserController {
             orgId as string,
             inviterName,
             org,
+            'member',
+            String(inviterUserId),
+            () => isUserOrgAdmin(String(inviterUserId), String(orgId)),
           );
           await this.notifyInviteResult(inviterUserId, orgId, {
             ...result,
@@ -2864,6 +2880,10 @@ export class UserController {
     inviterName: string | undefined,
     org: { registeredName?: string; shortName?: string } | null,
     inviteRole: 'admin' | 'member' = 'member',
+    /** Who sends the invite. */
+    _inviterUserId?: string,
+    /** Whether removed people come back: only when an admin asks. Asked when the list names one. */
+    mayRestore: () => Promise<boolean> = () => Promise.resolve(false),
   ): Promise<InviteResult> {
     for (let retries = 3; ; retries--) {
       try {
@@ -2874,6 +2894,7 @@ export class UserController {
           inviterName,
           org,
           inviteRole,
+          mayRestore,
         );
       } catch (error) {
         // Somebody else invited one of these addresses meanwhile: read the list again, it is a pending account now.
@@ -2891,6 +2912,7 @@ export class UserController {
     inviterName: string | undefined,
     org: { registeredName?: string; shortName?: string } | null,
     inviteRole: 'admin' | 'member',
+    mayRestore: () => Promise<boolean>,
   ): Promise<InviteResult> {
     // Service-account addresses are not invitable, and are dropped before
     // anything is derived from the list. They belong to machine identities
@@ -2909,9 +2931,15 @@ export class UserController {
       ? await foundGroupIds(groupIds, (id) => groups.get(orgId, id))
       : new Set<string>();
     const readAt = Date.now();
-    const found = (await users.listByEmails(orgId, emails)).filter(
+    let found = (await users.listByEmails(orgId, emails)).filter(
       (user) => user.kind !== 'service',
     );
+    let notRestored = found
+      .filter((user) => user.isDeleted)
+      .map((user) => user.email);
+    if (notRestored.length > 0 && (await mayRestore())) notRestored = [];
+    emails = emails.filter((email) => !notRestored.includes(email));
+    found = found.filter((user) => !notRestored.includes(user.email));
     // Restoring counts as adding. In the order given, those without a live
     // account get a seat while the licence has room; the rest are refused
     // whole, before anything is written for them.
@@ -3230,8 +3258,11 @@ export class UserController {
       alreadyActive: activeUsers.length - pendingUsersToReinvite.length,
       mailFailed,
       mailErrorCode,
-      refused,
-      refusedReason: refused.length > 0 ? seats.refusal.admin : undefined,
+      refused: [...refused, ...notRestored],
+      refusedReason: refusedBecause(
+        refused.length > 0 ? seats.refusal.admin : undefined,
+        notRestored.length > 0 ? RESTORE_NEEDS_ADMIN : undefined,
+      ),
     };
   }
 
